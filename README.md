@@ -323,7 +323,9 @@ and invokes the normal scheduler/cache path. It uses the Rust-backed
 ## Known issues and deferred work
 
 **Blocked / failed:**
-- Linux/Windows wheels.
+- None. Releases publish a universal `py3-none-any` wheel (0.3.0), so Linux,
+  macOS, and Windows install from the same artifact — no platform-specific
+  wheel is needed.
 
 **Rejected / deferred:**
 - A server/daemon.

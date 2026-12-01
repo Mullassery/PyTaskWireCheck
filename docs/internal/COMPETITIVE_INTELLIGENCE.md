@@ -95,8 +95,9 @@ Nuance: "Partial" for doit/Snakemake caching means they decide staleness from de
 2. **No Python-native task definition or dynamic DAG generation.** doit, Snakemake, and Prefect define tasks in Python, so task lists can be generated from data at runtime. PyTaskWireCheck requires a static `pytaskwirecheck.toml`, which forces users to pre-generate configuration for parameter sweeps or per-directory tasks. Effort M.
 3. **No per-task environment isolation.** Snakemake can run a rule inside a container or conda environment; Prefect can target work pools with their own runtime. PyTaskWireCheck runs every command in the caller's environment, so two tasks needing conflicting Python versions cannot coexist in one DAG. Effort L.
 4. **No scheduler or trigger layer.** Prefect provides schedules and event-driven runs; Snakemake integrates with cluster job submission. PyTaskWireCheck is invoke-and-exit, so recurring or event-triggered work needs an external cron/Airflow/CI caller. Effort L.
-5. **Distribution is incomplete.** This repository records Linux and Windows wheels as blocked. A macOS-only or source-build-only install limits adoption for CI runners, which are predominantly Linux. Effort M, and mostly packaging work rather than product design.
-6. **The shared remote cache is best-effort and unauthenticated by design.** It is documented as off by default and never changing a task result, but there is no described authentication/authorization model for a cache shared across machines or a team. That is acceptable for a trusted LAN cache and insufficient for a public endpoint. Effort S-M.
+5. **The shared remote cache is best-effort and unauthenticated by design.** It is documented as off by default and never changing a task result, but there is no described authentication/authorization model for a cache shared across machines or a team. That is acceptable for a trusted LAN cache and insufficient for a public endpoint. Effort S-M.
+
+Distribution is not a gap: 0.3.0 publishes a universal `py3-none-any` wheel, so Linux, macOS, and Windows all install the same artifact. The earlier "Linux/Windows wheels" entry was a false finding and has been removed.
 
 ### Where we are differentiated
 
@@ -107,7 +108,7 @@ Nuance: "Partial" for doit/Snakemake caching means they decide staleness from de
 
 ### Disposition
 
-- **Build:** Python-native/dynamic task definitions (M); per-task environment or container isolation (M); authentication for the shared remote cache (S-M); Linux and Windows wheels (M).
+- **Build:** Python-native/dynamic task definitions (M); per-task environment or container isolation (M); authentication for the shared remote cache (S-M). Platform-specific wheels are unnecessary with the universal wheel.
 - **Integrate/reuse:** keep the existing HTTP remote-cache contract and document integration with CI-native caches rather than inventing a scheduler; reuse MudFish only if remote input fetching becomes a requirement.
 - **Defer/reject:** a server/daemon, distributed scheduler, hosted UI, and multi-tenant control plane. Those are already rejected in this repo and should stay rejected; the product's value is the local, inspectable slice.
 

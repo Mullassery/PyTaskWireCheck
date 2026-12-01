@@ -4,10 +4,13 @@ This file records what was shipped, what is blocked/failed, and what is rejected
 
 ## Shipped
 - Remote cache, fingerprint diff, affected-task selection (0.3.0).
+- Universal `py3-none-any` wheel on PyPI (0.3.0): Linux/macOS/Windows install
+  from one artifact; no platform-specific wheel is required.
 - `pytaskwirecheck watch` via the optional Rust-backed `watchfiles` extra.
 
 ## Blocked / failed
-- Linux/Windows wheels.
+- None currently. The old "Linux/Windows wheels" gap was false — the universal
+  wheel already covers both.
 
 ## Rejected / deferred
 - A server/daemon.
