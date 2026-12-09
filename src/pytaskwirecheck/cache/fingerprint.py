@@ -176,6 +176,11 @@ def compute_fingerprint(
     )
 
 
+def _as_mapping(value: object) -> Mapping[str, object]:
+    """Treat a missing or malformed payload component as empty."""
+    return value if isinstance(value, Mapping) else {}
+
+
 def diff_fingerprints(
     previous: Mapping[str, object], current: Mapping[str, object]
 ) -> dict:
@@ -200,8 +205,8 @@ def diff_fingerprints(
         if before != after:
             components[key] = {"before": before, "after": after}
 
-    before_env = previous.get("env") or {}
-    after_env = current.get("env") or {}
+    before_env = _as_mapping(previous.get("env"))
+    after_env = _as_mapping(current.get("env"))
     if before_env != after_env:
         env_changes = {
             "added": sorted(set(after_env) - set(before_env)),
@@ -214,8 +219,8 @@ def diff_fingerprints(
         }
         components["env"] = env_changes
 
-    before_deps = previous.get("dependencies") or {}
-    after_deps = current.get("dependencies") or {}
+    before_deps = _as_mapping(previous.get("dependencies"))
+    after_deps = _as_mapping(current.get("dependencies"))
     if before_deps != after_deps:
         dep_changes = {
             "added": sorted(set(after_deps) - set(before_deps)),
@@ -230,7 +235,9 @@ def diff_fingerprints(
 
     def _index(items: object) -> Dict[str, dict]:
         result: Dict[str, dict] = {}
-        for item in items or []:  # type: ignore[union-attr]
+        if not isinstance(items, (list, tuple)):
+            return result
+        for item in items:
             if isinstance(item, Mapping) and "path" in item:
                 result[str(item["path"])] = dict(item)
         return result
