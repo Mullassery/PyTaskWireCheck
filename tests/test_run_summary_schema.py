@@ -9,7 +9,9 @@ from pytaskwirecheck.engine.scheduler import (
 )
 from pytaskwirecheck.engine.state import TaskRecord, TaskStatus
 
-SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas" / "run-summary.schema.json"
+SCHEMA_PATH = (
+    Path(__file__).resolve().parents[1] / "schemas" / "run-summary.schema.json"
+)
 
 
 def _empty_result() -> RunResult:
