@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Mullassery/TaskWire/schemas/run-summary.schema.json",
+  "$id": "https://github.com/Mullassery/PyTaskWireCheck/schemas/run-summary.schema.json",
   "title": "PyTaskWireCheck run summary",
   "description": "Schema for the JSON emitted by `pytaskwirecheck run --json` (schema_version 1).",
   "type": "object",

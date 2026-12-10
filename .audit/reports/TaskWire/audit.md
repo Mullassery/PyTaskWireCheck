@@ -1,7 +1,7 @@
-# PyTaskWireCheck (TaskWire) — Systems Design Audit
+# PyTaskWireCheck (PyTaskWireCheck) — Systems Design Audit
 
 Audit date: 2026-10-27
-Repository: `TaskWire`
+Repository: `PyTaskWireCheck`
 Revision observed: `d6bfb7a4cdfa5f39716e3d2f56897b0b2ba53bed` (2026-10-25), working tree clean
 Version: 0.3.0
 License: MIT

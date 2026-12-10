@@ -1,6 +1,6 @@
-# Production Readiness Assessment: TaskWire
+# Production Readiness Assessment: PyTaskWireCheck
 
-**Repository:** /Users/georgimullassery/Desktop/Projects/TaskWire
+**Repository:** https://github.com/Mullassery/PyTaskWireCheck
 **Assessment Date:** 2026-10-27T06:21:26Z
 **Assessment Type:** Read-only audit (no source code modifications)
 

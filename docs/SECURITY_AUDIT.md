@@ -1,7 +1,7 @@
-# Security Vulnerability Audit - TaskWire
+# Security Vulnerability Audit - PyTaskWireCheck
 
 **Audit Date:** 2026-10-27
-**Repository:** /Users/georgimullassery/Desktop/Projects/TaskWire
+**Repository:** https://github.com/Mullassery/PyTaskWireCheck
 **Total Findings:** 1
 
 ## Summary

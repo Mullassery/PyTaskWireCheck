@@ -1,4 +1,4 @@
-# TaskWire - Use Cases
+# PyTaskWireCheck - Use Cases
 
 ## Overview
 
@@ -10,7 +10,7 @@ See README.md for details.
 
 ## Common Scenarios
 
-- Development and testing with TaskWire
+- Development and testing with PyTaskWireCheck
 - Integration into existing workflows
 - Exploration and prototyping
 
