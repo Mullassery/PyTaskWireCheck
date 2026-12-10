@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-10
+
+### Fixed
+
+- The Docker image works: it ran `python -m taskwire`, a module that does not exist, so containers failed at start. It is now a CLI image (`docker run --rm -v "$PWD:/work" pytaskwirecheck run`), and `python -m pytaskwirecheck` works.
+- Removed `.env.example`: none of its settings (HOST, PORT, DATABASE_URL, LOG_LEVEL) are read by PyTaskWireCheck.
+- Remaining uses of the old name TaskWire now say PyTaskWireCheck.
+
 ## [0.3.0] - 2026-10-19
 
 ### Added

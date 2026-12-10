@@ -1,22 +1,17 @@
+# PyTaskWireCheck is a command-line tool: the image runs it against a project
+# mounted at /work.
+#
+#   docker build -t pytaskwirecheck .
+#   docker run --rm -v "$PWD:/work" pytaskwirecheck run
 FROM python:3.12-slim
 
-WORKDIR /app
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/* && \
-    useradd -m -u 1001 appuser
-
-COPY pyproject.toml README.md ./
+RUN useradd -m -u 1001 appuser
+WORKDIR /src
+COPY pyproject.toml README.md LICENSE ./
 COPY src/ ./src/
+RUN pip install --no-cache-dir . && rm -rf /src
 
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir .
-
-RUN chown -R appuser:appuser /app
 USER appuser
-
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import taskwire; print('ok')" || exit 1
-
-CMD ["python", "-m", "taskwire"]
+WORKDIR /work
+ENTRYPOINT ["pytaskwirecheck"]
+CMD ["--help"]

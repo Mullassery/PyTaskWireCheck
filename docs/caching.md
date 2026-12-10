@@ -94,7 +94,7 @@ machines or CI jobs:
 
 ```toml
 [cache]
-remote_url = "https://cache.example.internal/taskwire"
+remote_url = "https://cache.example.internal/pytaskwirecheck"
 remote_token = "..."   # optional; sent as a bearer token
 remote_timeout_seconds = 10
 ```
