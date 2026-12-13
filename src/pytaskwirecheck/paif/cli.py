@@ -122,7 +122,13 @@ def add_parser(sub: Any) -> None:
     )
     c.add_argument("files", nargs="*", help="PAIF files (optional with --inbox)")
     gate_opts(c)
-    c.add_argument("--enforce", action="append", default=None)
+    c.add_argument(
+        "--enforce",
+        action="append",
+        default=None,
+        help="require this check kind (e.g. datatypes, counts, freshness) on every "
+        "data resource (repeatable)",
+    )
     c.add_argument(
         "--inbox",
         action="append",
@@ -262,11 +268,25 @@ def _print_summary(
                 "  personal data %s reaches %s"
                 % (e["resource"], ", ".join(e["reaches"]))
             )
-    for f in [f for f in report["findings"] if not f.get("suppressed")][:15]:
-        print(
-            "  %-8s %-18s %-36s %s"
-            % (f["severity"], f["tool"]["name"], f["rule_id"], f["resource"]["id"])
-        )
+    if report.get("summary", {}).get("ranked_by") == "severity_then_blast_radius":
+        print("  fix first (severity, then blast radius from PyBlastRadius):")
+        for p in report.get("priorities", [])[:15]:
+            print(
+                "  %2d. %-8s %-16s %-34s %s"
+                % (
+                    p["rank"],
+                    p["severity"],
+                    p["tool"],
+                    p["rule_id"],
+                    p.get("why") or p["resource"],
+                )
+            )
+    else:
+        for f in [f for f in report["findings"] if not f.get("suppressed")][:15]:
+            print(
+                "  %-8s %-18s %-36s %s"
+                % (f["severity"], f["tool"]["name"], f["rule_id"], f["resource"]["id"])
+            )
     for kind, path in sorted(outputs.items()):
         print("  wrote %s: %s" % (kind, path))
     for w in warnings:

@@ -55,6 +55,27 @@ def to_html(report: Mapping[str, Any]) -> str:
         )
         for c in report["correlations"]
     )
+    ranked = report.get("summary", {}).get("ranked_by") == "severity_then_blast_radius"
+    prio = "".join(
+        "<tr><td>%d</td><td class='sev %s'>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+        % (
+            p["rank"],
+            _e(p["severity"]),
+            _e(p["severity"]),
+            _e(p["tool"]),
+            _e(p["rule_id"]),
+            _e(p.get("why") or p["resource"]),
+        )
+        for p in report.get("priorities", [])[:25]
+    )
+    prio_html = (
+        "<h2>Fix first</h2><p class='muted'>Severity, then how critical the resource is "
+        "and how far a failure there reaches (PyBlastRadius).</p>"
+        "<table><tr><th>#</th><th>Severity</th><th>Tool</th><th>Rule</th><th>Why</th></tr>%s</table>"
+        % prio
+        if ranked
+        else ""
+    )
     sources = "".join(
         "<tr><td>%s</td><td>%s</td><td>%d</td><td class='muted'>%s</td></tr>"
         % (_e(s["tool"]), _e(s["version"]), s["findings"], _e(s.get("path")))
@@ -70,7 +91,7 @@ def to_html(report: Mapping[str, Any]) -> str:
         "<h1>Pipeline assurance report</h1>"
         "<p class='muted'>PAIF %s · generated %s · correlation %s</p>"
         "<p><strong>%d</strong> active finding(s), %d suppressed. %s</p>"
-        "<h2>Cross-tool correlations</h2>%s"
+        "%s<h2>Cross-tool correlations</h2>%s"
         "<h2>Findings</h2><table><tr><th>Severity</th><th>Tool</th><th>Rule</th>"
         "<th>Resource</th><th>Message</th></tr>%s</table>"
         "<h2>Sources</h2><table><tr><th>Tool</th><th>Version</th><th>Findings</th>"
@@ -83,6 +104,7 @@ def to_html(report: Mapping[str, Any]) -> str:
         summary["total"],
         summary["suppressed"],
         counts,
+        prio_html,
         (
             "<table><tr><th>Resource</th><th>Tools</th><th>Highest</th><th>Findings</th></tr>%s</table>"
             % corr

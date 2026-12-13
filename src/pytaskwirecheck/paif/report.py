@@ -116,6 +116,12 @@ def baseline_from_findings(findings: Iterable[Finding], reason: str) -> Dict[str
 # -- report -----------------------------------------------------------------
 
 
+#: The tool whose BLAST.IMPACT findings rank everyone else's.
+_IMPACT_TOOL = "PyBlastRadius"
+#: Relations through which a finding takes its resource's impact.
+_INHERIT = ("same_as", "part_of")
+
+
 def _resource_keys(finding: Finding) -> Set[str]:
     return {finding.resource.id, *finding.related_ids}
 
@@ -130,6 +136,10 @@ def _correlate(findings: Sequence[Finding]) -> List[Dict[str, Any]]:
     """
     by_key: Dict[str, List[Finding]] = {}
     for finding in findings:
+        if finding.tool == _IMPACT_TOOL:
+            # PyBlastRadius reports on every node it knows; its impact ranks
+            # findings (see priorities) instead of counting as a second tool.
+            continue
         for key in _resource_keys(finding):
             by_key.setdefault(key, []).append(finding)
     groups = []
@@ -148,6 +158,105 @@ def _correlate(findings: Sequence[Finding]) -> List[Dict[str, Any]]:
             }
         )
     return groups
+
+
+def _impact_map(findings: Sequence[Finding]) -> Dict[str, Dict[str, Any]]:
+    """Impact per resource id, from PyBlastRadius's BLAST.IMPACT findings.
+
+    Each impact covers its resource and every ``same_as`` name of it, so
+    ``dbt.model:orders`` gets the impact PyBlastRadius reported for
+    ``dataset:orders``.
+    """
+    impacts: Dict[str, Dict[str, Any]] = {}
+    spof: Set[str] = set()
+    for f in findings:
+        if f.tool != _IMPACT_TOOL:
+            continue
+        if f.rule_id == "BLAST.SINGLE_POINT_OF_FAILURE":
+            spof.add(f.resource.id)
+            continue
+        if f.rule_id != "BLAST.IMPACT":
+            continue
+        ev = f.evidence or {}
+        entry = {
+            "resource": f.resource.id,
+            "criticality": float(ev.get("criticality") or 0.0),
+            "blast_radius": float(ev.get("blast_radius_score") or 0.0),
+            "reaches": int(ev.get("total_impacted") or 0),
+            "single_point_of_failure": bool(ev.get("single_point_of_failure")),
+            "reached": [
+                r.resource for r in f.related_resources if r.relation == "downstream"
+            ][:10],
+        }
+        names = {f.resource.id, *(str(x) for x in ev.get("resources") or [])}
+        names.update(r.resource for r in f.related_resources if r.relation == "same_as")
+        for name in names:
+            impacts[name] = entry
+    for entry in impacts.values():
+        if entry["resource"] in spof:
+            entry["single_point_of_failure"] = True
+    return impacts
+
+
+def _prioritize(findings: Sequence[Finding]) -> Tuple[List[Dict[str, Any]], str]:
+    """Active findings in fix-first order.
+
+    With PyBlastRadius's impact in the run, a finding ranks by severity, then
+    by how critical its resource is (its own, a ``same_as`` name's, or the
+    resource it is ``part_of``), then by how far a failure there reaches.
+    Severity is never changed: an info finding on a hub still ranks below a
+    high finding on a leaf. Without impact the order is severity alone.
+    """
+    impacts = _impact_map(findings)
+    rows: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []
+    for f in findings:
+        if f.tool == _IMPACT_TOOL:
+            continue
+        candidates = [f.resource.id] + [
+            r.resource for r in f.related_resources if r.relation in _INHERIT
+        ]
+        impact = next((impacts[c] for c in candidates if c in impacts), None)
+        row: Dict[str, Any] = {
+            "fingerprint": f.fingerprint,
+            "tool": f.tool,
+            "rule_id": f.rule_id,
+            "severity": f.severity,
+            "resource": f.resource.id,
+            "impact": impact,
+        }
+        if impact:
+            where = (
+                impact["resource"]
+                if impact["resource"] == f.resource.id
+                else "%s (via %s)" % (f.resource.id, impact["resource"])
+            )
+            row["why"] = (
+                "%s on %s: a failure there reaches %d node(s)%s (criticality %.0f%%)"
+                % (
+                    f.severity,
+                    where,
+                    impact["reaches"],
+                    ", a single point of failure"
+                    if impact["single_point_of_failure"]
+                    else "",
+                    impact["criticality"] * 100,
+                )
+            )
+        key = (
+            -SEVERITY_RANK[f.severity],
+            -(impact["criticality"] if impact else -1.0),
+            -(impact["reaches"] if impact else -1),
+            f.tool,
+            f.rule_id,
+            f.resource.id,
+        )
+        rows.append((key, row))
+    rows.sort(key=lambda kv: kv[0])
+    ranked = []
+    for rank, (_, row) in enumerate(rows, start=1):
+        row["rank"] = rank
+        ranked.append(row)
+    return ranked, ("severity_then_blast_radius" if impacts else "severity")
 
 
 def _erasure_scope(findings: Sequence[Finding]) -> List[Dict[str, Any]]:
@@ -672,6 +781,8 @@ def build_report(
             else:
                 carried.append(dict(entry, status="not_evaluated"))
 
+    priorities, ranked_by = _prioritize(active)
+
     report: Dict[str, Any] = {
         "paif_version": PAIF_VERSION,
         "kind": "report",
@@ -703,7 +814,9 @@ def build_report(
             "provisional": sum(
                 1 for f in active if f.scope is not None and f.scope.provisional
             ),
+            "ranked_by": ranked_by,
         },
+        "priorities": priorities,
         "correlations": _correlate(active),
         "erasure_scope": _erasure_scope(findings),
         "checks": sorted(

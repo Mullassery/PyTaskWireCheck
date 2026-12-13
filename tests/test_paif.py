@@ -239,6 +239,70 @@ def _docs():
     return [a, b, c]
 
 
+def _impact(
+    resource: str, criticality: float, reaches: int, *aliases: str
+) -> Dict[str, Any]:
+    return finding(
+        "BLAST.IMPACT",
+        resource,
+        severity="info",
+        category="blast_radius",
+        fingerprint=fingerprint("PyBlastRadius", "BLAST.IMPACT", resource, "impact"),
+        evidence={"criticality": criticality, "total_impacted": reaches},
+        related_resources=[{"id": a, "relation": "same_as"} for a in aliases],
+    )
+
+
+def test_priorities_rank_same_severity_by_blast_radius():
+    leaf = finding("A.LEAF", "dataset:leaf")
+    hub = finding(
+        "A.HUB",
+        "dbt.model:hub",
+        fingerprint=fingerprint("ToolA", "A.HUB", "dbt.model:hub", ""),
+    )
+    perf = finding(
+        "P.1",
+        "benchmark:load",
+        fingerprint=fingerprint("ToolP", "P.1", "benchmark:load", ""),
+        severity="medium",
+        related_resources=[{"id": "dataset:hub", "relation": "part_of"}],
+    )
+    docs = [
+        parse_document(doc("ToolA", [leaf, hub]), source="a.json"),
+        parse_document(doc("ToolP", [perf]), source="p.json"),
+        parse_document(
+            doc(
+                "PyBlastRadius",
+                [
+                    _impact("dataset:hub", 0.6, 9, "dbt.model:hub"),
+                    _impact("dataset:leaf", 0.1, 0),
+                ],
+            ),
+            source="b.json",
+        ),
+    ]
+    report = build_report(docs, generated_at="2026-12-14T01:00:00Z")
+    assert report["summary"]["ranked_by"] == "severity_then_blast_radius"
+    order = [p["rule_id"] for p in report["priorities"]]
+    # high on the hub (via its same_as name) before high on the leaf; the
+    # medium finding inherits the hub's impact through part_of but stays below
+    # every high one; PyBlastRadius's own findings are not ranked.
+    assert order == ["A.HUB", "A.LEAF", "P.1"]
+    hub_row = report["priorities"][0]
+    assert hub_row["impact"]["reaches"] == 9
+    assert "via dataset:hub" in hub_row["why"]
+    assert report["priorities"][2]["impact"]["resource"] == "dataset:hub"
+    # impact is not a second opinion: no correlation from PyBlastRadius alone
+    assert all("PyBlastRadius" not in c["tools"] for c in report["correlations"])
+
+
+def test_priorities_fall_back_to_severity_without_impact():
+    report = build_report(_docs(), generated_at="2026-12-14T01:00:00Z")
+    assert report["summary"]["ranked_by"] == "severity"
+    assert report["priorities"][0]["severity"] == "critical"
+    assert report["priorities"][0]["impact"] is None
+
+
 def test_report_is_identical_for_every_input_order():
     docs = _docs()
     reports = {
