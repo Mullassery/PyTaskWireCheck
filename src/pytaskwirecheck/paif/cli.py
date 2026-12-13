@@ -10,6 +10,7 @@ Exit codes follow the family convention:
 from __future__ import annotations
 
 import argparse
+import datetime as _dt
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import sys
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from pytaskwirecheck.paif.model import SEVERITIES, PaifError
 
@@ -66,7 +67,8 @@ def add_parser(sub: Any) -> None:
             "--fail-on",
             choices=list(SEVERITIES) + ["never"],
             default=None,
-            help="fail when an unsuppressed finding is at least this severe",
+            help="fail when an unsuppressed finding is at least this severe "
+            "(default: [assurance] fail_on for run, high for collect)",
         )
         q.add_argument("--baseline", default=None, help="PAIF baseline file")
         q.add_argument(
@@ -277,6 +279,76 @@ def cmd_run(args: argparse.Namespace) -> int:
             return code
 
 
+def _load_all(paths: Sequence[str]) -> Tuple[list, List[Tuple[str, str]]]:
+    """Load every PAIF file; one bad file must not hide the others' findings."""
+    from pytaskwirecheck.paif.report import load_document
+
+    docs, bad = [], []
+    for path in paths:
+        try:
+            docs.append(load_document(path))
+        except (PaifError, OSError, ValueError) as exc:
+            bad.append((path, str(exc)))
+            reason = str(exc)
+            if reason.startswith(str(path)):
+                reason = reason[len(str(path)) :].lstrip(": ")
+            print(
+                "warning: skipped %s (%s). The other files were still merged; "
+                "check this one with `pytaskwirecheck assure validate %s`."
+                % (path, reason, path),
+                file=sys.stderr,
+            )
+    return docs, bad
+
+
+def _unreadable_document(bad: Sequence[Tuple[str, str]], trace: Any) -> Any:
+    """A PyTaskWireCheck document with one TASKWIRE.PAIF.INVALID per bad file."""
+    from pytaskwirecheck import __version__
+    from pytaskwirecheck.paif.model import (
+        Document,
+        Finding,
+        Resource,
+        Trace,
+        fingerprint,
+    )
+
+    own = Trace(trace.trace_id, trace.span_id)
+    findings = []
+    for path, error in bad:
+        rid = "file:%s" % path
+        findings.append(
+            Finding(
+                tool="PyTaskWireCheck",
+                tool_version=__version__,
+                rule_id="TASKWIRE.PAIF.INVALID",
+                severity="high",
+                category="execution",
+                resource=Resource(id=rid, type="file", name=Path(path).name),
+                message="%s could not be merged: %s" % (path, error),
+                fingerprint=fingerprint(
+                    "PyTaskWireCheck", "TASKWIRE.PAIF.INVALID", rid, ""
+                ),
+                evidence={"path": path, "error": error},
+                recommendation=(
+                    "Re-run the tool that wrote it, or check it with "
+                    "`pytaskwirecheck assure validate`. Its findings are missing "
+                    "from this report until then."
+                ),
+                correlation_id=trace.trace_id,
+                trace=own,
+            )
+        )
+    return Document(
+        tool="PyTaskWireCheck",
+        tool_version=__version__,
+        generated_at=_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        findings=tuple(findings),
+        correlation_id=trace.trace_id,
+        trace=own,
+        source="pytaskwirecheck",
+    )
+
+
 def cmd_collect(args: argparse.Namespace) -> int:
     from pytaskwirecheck.paif.assure import write_format
     from pytaskwirecheck.paif.redact import redact_report
@@ -284,23 +356,36 @@ def cmd_collect(args: argparse.Namespace) -> int:
         build_report,
         gate,
         load_baseline,
-        load_document,
     )
 
-    docs = [load_document(path) for path in args.files]
+    docs, unreadable = _load_all(args.files)
     suppressions = load_baseline(args.baseline) if args.baseline else {}
     correlation = None
     ids = sorted({d.correlation_id for d in docs if d.correlation_id})
     if len(ids) == 1:
         correlation = ids[0]
+    # The merged report joins the tools' trace when they shared one (they ran
+    # under one TRACEPARENT); otherwise it continues TRACEPARENT or starts one.
+    from pytaskwirecheck.paif.otel import TraceContext, new_span_id, start_trace
+
+    trace_ids = sorted({d.trace.trace_id for d in docs if d.trace})
+    if len(trace_ids) == 1:
+        trace = TraceContext(trace_ids[0], new_span_id())
+    else:
+        trace, _ = start_trace()
+    if unreadable:
+        docs.append(_unreadable_document(unreadable, trace))
     report = build_report(
         docs,
         correlation_id=correlation,
         baseline=suppressions,
+        trace={"trace_id": trace.trace_id, "span_id": trace.span_id},
         enforce=tuple(args.enforce or ()),
     )
     report["redactions"] = redact_report(report)
-    fail_on = None if args.fail_on in (None, "never") else args.fail_on
+    # Same default as `assure run` without a config: fail on high or worse.
+    fail_on_arg = args.fail_on or "high"
+    fail_on = None if fail_on_arg == "never" else fail_on_arg
     passed, failing = gate(report, fail_on)
     report["gate"] = {
         "fail_on": fail_on or "never",

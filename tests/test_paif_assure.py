@@ -128,7 +128,12 @@ def test_assure_runs_tools_in_parallel_merges_and_reports_gaps(tmp_path):
     for name in ("report.paif.json", "report.sarif", "report.html"):
         assert (root / ".pytaskwirecheck/assurance" / name).is_file()
     assert report["enforcement"]["resources"] == [
-        {"kind": "datatypes", "resource": "dataset:orders", "state": "passed"}
+        {
+            "kind": "datatypes",
+            "resource": "dataset:orders",
+            "aliases": ["dataset:orders"],
+            "state": "passed",
+        }
     ]
 
 
@@ -218,11 +223,15 @@ def test_collect_merges_files_from_anywhere(tmp_path, capsys):
                 "sarif",
                 "--out-dir",
                 str(root / "c"),
+                "--fail-on",
+                "never",
             ]
         )
         == 0
     )
     assert (root / "c/report.sarif").is_file()
+    # with no --fail-on, collect gates like `assure run` does: high or worse fails
+    assert main(["assure", "collect", *files]) == 1
     (root / "bad.json").write_text('{"paif_version": "1.0"}')
     assert main(["assure", "validate", str(root / "bad.json")]) == 2
 
@@ -490,3 +499,40 @@ def test_serve_requires_a_secret(tmp_path, monkeypatch, capsys):
         main(["--config", str(root / "pytaskwirecheck.toml"), "assure", "serve"]) == 2
     )
     assert "PAIF_WEBHOOK_SECRET" in capsys.readouterr().err
+
+
+def test_collect_survives_a_bad_file(tmp_path, capsys):
+    good = tmp_path / "good.paif.json"
+    doc = {
+        "paif_version": "1.0",
+        "tool": {"name": "ToolA", "version": "1"},
+        "generated_at": "2026-12-13T00:00:00Z",
+        "findings": [
+            {
+                "rule_id": "A.1",
+                "severity": "low",
+                "category": "data_quality",
+                "resource": {"id": "dataset:a", "type": "dataset"},
+                "message": "m",
+                "fingerprint": "sha256:" + "a" * 64,
+            }
+        ],
+    }
+    good.write_text(json.dumps(doc))
+    (tmp_path / "broken.paif.json").write_text("{not json")
+    code = main(
+        [
+            "assure",
+            "collect",
+            str(good),
+            str(tmp_path / "broken.paif.json"),
+            str(tmp_path / "missing.paif.json"),
+            "--json",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    rules = sorted((f["rule_id"], f["resource"]["id"]) for f in report["findings"])
+    assert ("A.1", "dataset:a") in rules  # the good file still counts
+    invalid = [r for r in rules if r[0] == "TASKWIRE.PAIF.INVALID"]
+    assert len(invalid) == 2
+    assert code == 1  # a missing tool report fails the gate instead of passing silently

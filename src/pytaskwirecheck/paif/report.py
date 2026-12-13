@@ -254,10 +254,17 @@ def _enforce(
         for c in checks:
             if c.kind == kind:
                 results.setdefault(find(c.resource), []).append(c.passed)
+        # One verdict per identity: ids linked by same_as are one resource.
+        groups: Dict[str, List[str]] = {}
         for rid in sorted(universe):
-            got = results.get(find(rid))
+            groups.setdefault(find(rid), []).append(rid)
+        for root, members in sorted(groups.items()):
+            got = results.get(root)
             state = "unchecked" if not got else ("passed" if all(got) else "failed")
-            table.append({"kind": kind, "resource": rid, "state": state})
+            rid = next((m for m in members if m.startswith("dataset:")), members[0])
+            table.append(
+                {"kind": kind, "resource": rid, "aliases": members, "state": state}
+            )
             if state == "passed":
                 continue
             rule = "TASKWIRE.ENFORCE.%s" % (
@@ -277,7 +284,7 @@ def _enforce(
                         else "Required '%s' check failed on %s" % (kind, rid)
                     ),
                     fingerprint=fingerprint("PyTaskWireCheck", rule, rid, kind),
-                    evidence={"kind": kind, "state": state},
+                    evidence={"kind": kind, "state": state, "aliases": members},
                     recommendation=(
                         "Add a tool task that checks %s for this resource" % kind
                         if state == "unchecked"

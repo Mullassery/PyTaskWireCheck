@@ -399,8 +399,19 @@ def test_enforce_flags_unchecked_and_failed_resources_across_same_as():
         ),
     ]
     report = build_report(docs, enforce=("datatypes",))
-    states = {r["resource"]: r["state"] for r in report["enforcement"]["resources"]}
+    states = {
+        alias: r["state"]
+        for r in report["enforcement"]["resources"]
+        for alias in r["aliases"]
+    }
     assert states["dbt.model:shop.orders"] == "passed"  # covered via same_as
+    # one row per identity: dbt.model:shop.orders and dataset:orders are one table
+    rows = [
+        r
+        for r in report["enforcement"]["resources"]
+        if "dataset:orders" in r["aliases"]
+    ]
+    assert len(rows) == 1 and rows[0]["resource"] == "dataset:orders"
     assert states["dbt.model:shop.users"] == "unchecked"
     assert states["dataset:payments"] == "failed"
     rules = {(f["rule_id"], f["resource"]["id"]) for f in report["findings"]}
