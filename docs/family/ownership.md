@@ -1,0 +1,177 @@
+# Data Pipeline Reliability & Quality — who owns what
+
+Fifteen tools that work as one system, one rule: **every capability has exactly one owner.** Other tools
+may *read* an owner's output (through PAIF), but they do not compute the same
+thing again. When two tools touch the same artifact (a dbt `manifest.json`, an
+Airflow DAG file), they ask different questions of it, and this page says which.
+
+Each tool runs on its own and writes PAIF. PyTaskWireCheck runs them as a team,
+in any order, and merges what they write. No tool imports another.
+
+## Which phase of the pipeline each tool covers
+
+A data pipeline goes through the same phases whatever it runs on. Each tool
+answers the question of one phase, and every phase has an owner.
+
+| Phase | The question | Tool(s) | When it runs |
+|---|---|---|---|
+| 1. Code and design | Is the pipeline code structured the way we think, and what did this PR change? | CodeAtlas | On every PR |
+| 2. Build and deploy | Will this DAG, dbt project or streaming job behave once deployed? | PyAirflowTester, PyDBTGuard, PyBeamGuard | In CI, before deploy |
+| 3. Dependencies and exposure | Are the libraries, hosts and APIs the pipeline relies on safe? | PyDependencyCheck, PyDeepMesh, PyNetworkIntel, PyAPICheck | In CI and on a schedule |
+| 4. Ingest | Did the data that arrived match its contract, on time, with consent? | StatGuardian (`validate`, `stream`, `consent`), PyStreamXL and PyWeatherEnriched as sources | On every load or window |
+| 5. Transform | Are incremental loads, SCD2 history and batch/stream merges correct? | PyDBTGuard (configuration), StatGuardian (`scd2`, `unify`, data checks) | After every build |
+| 6. Serve | Is what reaches dashboards, exposures and reverse-ETL fresh, typed and allowed? | StatGuardian (freshness, types), PyDBTGuard (exposures, PII to exposures) | Before data is used |
+| 7. Operate | Is it fast enough, and what breaks if this fails? | PyPerfGuard, PyBlastRadius | On a schedule and after incidents |
+| 8. Assure (across all phases) | Taken together, can we ship and trust this run? | PyTaskWireCheck | After any tool runs |
+| Test data (supports 2 and 5) | Can we test without production data? | PySynthData | When fixtures are built |
+
+Privacy runs through every phase rather than being one of them: PII in code
+and logs (phase 2), consent on ingest (4), history and retention (5),
+exposures (6), and erasure scope across all of them (8).
+
+## How the family is structured
+
+```mermaid
+flowchart LR
+  subgraph Tools["Each tool: one job, runs alone, writes PAIF"]
+    direction TB
+    CA[CodeAtlas] & AF[PyAirflowTester] & DG[PyDBTGuard] & BG[PyBeamGuard]
+    API[PyAPICheck] & DEP[PyDependencyCheck] & DM[PyDeepMesh] & NI[PyNetworkIntel]
+    SG[StatGuardian] & PG[PyPerfGuard] & BR[PyBlastRadius]
+  end
+  Tools -- "PAIF file, any time\n(PAIF_OUTPUT_DIR inbox)" --> INBOX[(Findings inbox)]
+  Tools -- "run as tasks\n(assure run)" --> TW
+  INBOX -- "assure collect" --> TW[PyTaskWireCheck]
+  TW --> R[One report: JSON, SARIF, HTML]
+  TW --> G{Gate: exit 0 / 1}
+  TW --> O[OpenTelemetry trace]
+  TW --> W[Webhooks, history, schedules]
+```
+
+Three rules hold the structure together:
+
+1. **One contract.** Tools share no code and import nothing from each other.
+   They agree only on PAIF (`schemas/paif-1.0.schema.json`), which each tool's
+   tests validate against.
+2. **Any order, any time.** A tool may run in CI, on a schedule or by hand;
+   it drops its document in the inbox or is run by `assure run`. Nothing
+   depends on another tool having run first. Merge is deterministic.
+3. **Failure stays local.** A tool that crashes, writes nothing, or writes an
+   unreadable file becomes a `TASKWIRE.TASK.NOT_SUCCEEDED`, `.PAIF.MISSING` or
+   `.PAIF.INVALID` finding. Every other tool's findings are still merged, and
+   the gate fails rather than passing on partial evidence.
+
+What flows between them, so findings join up in one view:
+
+- **Resource ids** name the same thing the same way (`dataset:orders`,
+  `dbt.model:orders`, `airflow.dag:orders_daily`), and `same_as` relations
+  link a tool's name to the shared `dataset:` name.
+- **Lineage relations** (`upstream`, `downstream`, `exposure`) let the report
+  show what a problem reaches, and compute erasure scope for personal data.
+- **Trace context** (`TRACEPARENT`) puts every tool's findings on one trace.
+- **Scope** (window, watermark, partition) keeps an incremental or streaming
+  run's findings apart from the next window's.
+- **Checks, counts and freshness** let PyTaskWireCheck enforce that required
+  checks ran, reconcile row counts across tools, and score freshness.
+
+## The tools, by layer
+
+| Layer | Tool | Owns (one line) |
+|---|---|---|
+| Design time | PyAirflowTester | Airflow DAG and `airflow.cfg` static checks |
+| Design time | PyDBTGuard | dbt project static analysis |
+| Design time | PyBeamGuard | Beam / Flink / Spark job static analysis |
+| Design time | CodeAtlas | Code architecture: components, call graph, PR architecture diff |
+| Design time | PyAPICheck | Security of the APIs a pipeline exposes or calls |
+| Runtime | StatGuardian | Quality of the data itself |
+| Runtime | PyPerfGuard | Measured performance and regressions |
+| Runtime | PyTaskWireCheck | Execution, and the team: merge, gate, score, history, triggers, telemetry |
+| Impact | PyBlastRadius | Cross-system dependency graph and failure-cascade blast radius |
+| Supply chain | PyDependencyCheck | Why each Python dependency exists, and whether it is used, licensed and healthy |
+| Supply chain | PyDeepMesh | Vulnerability matching and SBOMs, all ecosystems |
+| Supply chain | PyNetworkIntel | Hosts and services on the network, and their CVEs |
+| Data | PySynthData | Synthetic test data |
+| Data | PyStreamXL | Large Excel input and output |
+| Data | PyWeatherEnriched | Weather and climate enrichment |
+
+Privacy decisions sit outside the family, in the privacy tools the family
+calls: PyPrivacyCore classifies fields and holds declarations, PyConsent decides
+consent, PyDSR executes data-subject requests. Family tools only *check against*
+them; none keeps its own classifier, consent store or erasure logic.
+
+## Capability map
+
+| Capability | Owner | Others (read only) |
+|---|---|---|
+| DAG structure, operators, sensors, catchup, retries, idempotency of task code | PyAirflowTester | — |
+| Airflow SLA *configuration* | PyAirflowTester | PyTaskWireCheck scores it |
+| A DAG task that runs dbt points at models that exist | PyAirflowTester | — |
+| dbt tests, coverage, test risk, failure prediction | PyDBTGuard | — |
+| dbt incremental, snapshot, contract and freshness *configuration* | PyDBTGuard | — |
+| Within-dbt lineage (which models, tests, exposures are downstream) | PyDBTGuard | PyBlastRadius ingests it as edges |
+| Manifest drift between two dbt versions | PyDBTGuard | — |
+| dbt / Beam query cost *forecasts* | PyDBTGuard, PyBeamGuard (each for its own engine) | — |
+| Beam, Flink, Spark: hot keys, shuffle, state, windowing, checkpoints | PyBeamGuard | — |
+| Code components, call graph, architecture diff in a PR | CodeAtlas | — |
+| OpenAPI lint, active API tests, spec drift, observed-vs-declared traffic | PyAPICheck | — |
+| Authorization reach: what an agent, token or MCP server can access | PyAPICheck | PyBlastRadius may show it; does not compute it |
+| Datatypes, nullability, uniqueness, ranges, enums on real data | StatGuardian | PyTaskWireCheck enforces that it ran |
+| Distribution drift and anomalies in data | StatGuardian | — |
+| PII *found in data values* | StatGuardian (with PyPrivacyCore's classifier) | — |
+| PII *declared or undeclared in a dbt project* | PyDBTGuard (with PyPrivacyCore's classifier) | — |
+| PII written to logs or XCom by task code | PyAirflowTester | — |
+| Consent coverage of rows | StatGuardian (with PyConsent's decisions) | — |
+| DSR coverage of declared systems | StatGuardian (with PyPrivacyCore and PyDSR) | — |
+| Erasure scope across tools | PyTaskWireCheck (from tools' lineage relations) | — |
+| Late events, watermark lag, behind-watermark rows | StatGuardian | PyTaskWireCheck marks results provisional |
+| SCD type-2 integrity in data | StatGuardian | — |
+| SCD/snapshot *configuration* in dbt | PyDBTGuard | — |
+| Merging batch and stream into one dataset | StatGuardian (`unify`) | — |
+| Freshness *measured* from event times | StatGuardian | — |
+| Freshness *declared* (dbt source freshness, run results) | PyDBTGuard | — |
+| Freshness *score* and SLA gate across tools | PyTaskWireCheck | — |
+| Row counts per stage | Each tool reports its own | PyTaskWireCheck reconciles them |
+| Measured runtime, memory, regressions vs a baseline or Git revision | PyPerfGuard | — |
+| Running tasks, cache, retries, history | PyTaskWireCheck | — |
+| Merge, dedupe, gate, baseline, SARIF/HTML of the whole run | PyTaskWireCheck | Each tool may also write its own SARIF |
+| Scheduling and webhooks (in and out) | PyTaskWireCheck | — |
+| OpenTelemetry export of the run | PyTaskWireCheck | Each tool emits its own span when OTel is installed |
+| Cross-system dependency graph (Terraform, Kubernetes, Airflow, OTLP, OpenLineage) | PyBlastRadius | — |
+| OpenLineage ingestion | PyBlastRadius | — |
+| Failure-cascade simulation, criticality scoring | PyBlastRadius | — |
+| Python dependency provenance (`why`, `trace`), unused packages, licences, health | PyDependencyCheck | — |
+| Vulnerability matching (OSV), SBOMs | PyDeepMesh | — |
+| Network hosts, services and their CVEs | PyNetworkIntel | — |
+| Synthetic data generation and its fidelity score | PySynthData | — |
+| Excel streaming read/write | PyStreamXL | — |
+| Geocoding, historical weather, climate features | PyWeatherEnriched | — |
+
+## Overlaps found, and how each is resolved
+
+These were found by reading the code of all fifteen repos, not their READMEs.
+
+| Overlap | Where | Resolution |
+|---|---|---|
+| dbt test rules (missing tests, redundant tests, untested models) | PyAirflowTester `rules/dbt.py` and PyDBTGuard | PyDBTGuard owns them. PyAirflowTester deprecates the three rules and keeps only the DAG-to-dbt wiring check. |
+| Unified dependency graph, blast-radius engine, graph drift, risk/health/failure prediction | PyAirflowTester `dependency_intelligence/` and PyBlastRadius | PyBlastRadius owns the cross-system graph. PyAirflowTester deprecates `dependency_intelligence` and stops emitting those results as PAIF. |
+| OpenLineage run-event ingestion | PyAirflowTester `openlineage.py` and PyBlastRadius `openlineage.py` | PyBlastRadius owns it. PyAirflowTester deprecates its copy. |
+| Blast radius in dbt | PyDBTGuard and PyBlastRadius | Different questions. PyDBTGuard lists dbt downstream nodes as PAIF relations and does not score them; PyBlastRadius owns scoring and cascade simulation. |
+| "Blast radius" in API security graphs | PyAPICheck and PyBlastRadius | Different questions: PyAPICheck answers what a credential can *reach* (security), PyBlastRadius what *fails* when a node fails. PyAPICheck reports it under the name *access reach* in PAIF to avoid the clash. |
+| OSV vulnerability scanning and SBOMs | PyDependencyCheck and PyDeepMesh | PyDeepMesh owns them for every ecosystem, Python included. PyDependencyCheck keeps its commands for compatibility, marks them deprecated, and does not emit vulnerability findings as PAIF. |
+| Drift | StatGuardian (data), PyDBTGuard (manifest), PyAPICheck (spec), PyAirflowTester (graph) | Only StatGuardian uses the PAIF category `data_drift`. Manifest and spec drift use `schema_evolution`. Graph drift moves to PyBlastRadius with the graph. |
+| Freshness | StatGuardian, PyDBTGuard, PyTaskWireCheck | Measured, declared and scored are three different jobs; see the map. |
+| Cost | PyDBTGuard, PyBeamGuard, PyPerfGuard | Forecasts for their own engine (PyDBTGuard, PyBeamGuard) versus measurements (PyPerfGuard). |
+| dbt `manifest.json` parsing | PyDBTGuard, PyBlastRadius | Both read it: PyDBTGuard to analyse dbt, PyBlastRadius to add dbt nodes to its graph. Reading the same file is not the same capability. |
+| Airflow DAG parsing | PyAirflowTester, PyBlastRadius | Same as above: checks versus graph discovery. |
+
+## How the boundary is kept
+
+- **PAIF categories per tool.** Each tool emits only the categories it owns. The
+  conformance tests in each repo check this, and PyTaskWireCheck reports a tool
+  that emits a category it does not own.
+- **Rule id prefixes are unique**: `AIRFLOW.`, `DBT.`, `BEAM.`, `ATLAS.`, `API.`,
+  `SG.`, `PERF.`, `TASKWIRE.`, `BLAST.`, `DEPCHECK.`, `MESH.`, `NETINTEL.`,
+  `SYNTH.`, `STREAMXL.`, `WEATHER.`.
+- **Deprecated duplicates keep working** for existing users and print a notice
+  that names the owner, so nobody loses a command, but the family has one answer
+  per question.
