@@ -22,7 +22,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from pytaskwirecheck import __version__
 from pytaskwirecheck.config.schema import WorkflowConfig
@@ -220,6 +220,68 @@ def collect(
     return docs
 
 
+def _merge_inbox(
+    docs: List[Document], inbox: Any, trace: Trace, warnings: List[str]
+) -> Tuple[List[Document], List[Dict[str, Any]]]:
+    """Add the inbox's latest reports for tools this run did not produce.
+
+    A tool that ran now replaces its own inbox report for the same scope;
+    every other tool's latest report is merged as it is (stale ones flagged).
+    """
+    from pytaskwirecheck.paif.inbox import read_inbox
+
+    result = read_inbox(
+        inbox.dirs,
+        max_age_seconds=inbox.max_age_seconds,
+        expect=inbox.expect,
+        trace=trace,
+    )
+    fresh = {(d.tool, d.scope.key if d.scope else "full") for d in docs}
+    fresh_tools = {d.tool for d in docs}
+    merged = list(docs)
+    entries = []
+    for path, doc, entry in zip(result.paths, result.documents, result.entries):
+        key = (doc.tool, doc.scope.key if doc.scope else "full")
+        entry = dict(entry, used=key not in fresh)
+        entries.append(entry)
+        if key not in fresh:
+            merged.append(doc)
+    own = [
+        f
+        for f in result.findings
+        # a tool that just ran is neither stale nor missing
+        if f.resource.name not in fresh_tools
+    ]
+    for path, error in result.unreadable:
+        warnings.append("inbox: skipped %s (%s)" % (path, error))
+        own.append(
+            _own_finding(
+                "TASKWIRE.PAIF.INVALID",
+                "high",
+                "inbox",
+                "Inbox file %s could not be merged: %s" % (path, error),
+                evidence={"path": path, "error": error},
+                recommendation="Re-run the tool that wrote it; its findings are "
+                "missing from this report until then.",
+                trace=trace,
+                discriminator=path,
+            )
+        )
+    if own:
+        merged.append(
+            Document(
+                tool=TOOL,
+                tool_version=__version__,
+                generated_at=_now(),
+                findings=tuple(own),
+                correlation_id=trace.trace_id,
+                trace=trace,
+                source="pytaskwirecheck",
+            )
+        )
+    return merged, entries
+
+
 def run_assurance(
     workflow: Any,
     *,
@@ -305,6 +367,9 @@ def run_assurance(
     docs = collect(
         config, selected, run, trace, extra=[Path(p) for p in extra_documents]
     )
+    inbox_entries: List[Dict[str, Any]] = []
+    if settings.inbox.dirs:
+        docs, inbox_entries = _merge_inbox(docs, settings.inbox, trace, warnings)
 
     gate_on = settings.fail_on if fail_on == "__config__" else fail_on
     base_rel = settings.baseline if baseline == "__config__" else baseline
@@ -342,6 +407,8 @@ def run_assurance(
     from pytaskwirecheck.paif.redact import redact_report
 
     redactions = redact_report(report)
+    if inbox_entries:
+        report["inbox"] = inbox_entries
     report["redactions"] = redactions
     if redactions:
         warnings.append(

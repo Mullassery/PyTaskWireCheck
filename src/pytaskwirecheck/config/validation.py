@@ -26,6 +26,7 @@ from pytaskwirecheck.config.schema import (
     ExecutionConfig,
     FreshnessConfig,
     HistoryConfig,
+    InboxConfig,
     NotificationsConfig,
     ProjectConfig,
     ResourceLimits,
@@ -86,6 +87,7 @@ _ASSURANCE_KEYS = {
     "enforce",
     "count_rules",
     "freshness",
+    "inbox",
     "webhook",
     "serve",
 }
@@ -811,7 +813,38 @@ def _build_assurance(raw: Mapping[str, Any], root: Path) -> AssuranceConfig:
         ),
         path=path,
     )
+    inbox_raw = _require_table(table.get("inbox", {}), "assurance.inbox")
+    _reject_unknown(inbox_raw, {"dirs", "max_age", "expect"}, "assurance.inbox")
+    inbox_dirs = inbox_raw.get("dirs", [])
+    if isinstance(inbox_dirs, str):
+        inbox_dirs = [inbox_dirs]
+    if not isinstance(inbox_dirs, list) or not all(
+        isinstance(d, str) for d in inbox_dirs
+    ):
+        raise ConfigError(
+            "dirs must be a directory or a list of directories (the tools' "
+            "PAIF_OUTPUT_DIR)",
+            location="assurance.inbox.dirs",
+        )
+    expect = inbox_raw.get("expect", [])
+    if not isinstance(expect, list) or not all(isinstance(t, str) for t in expect):
+        raise ConfigError(
+            'expect must be a list of tool names, e.g. ["StatGuardian", "PyDBTGuard"]',
+            location="assurance.inbox.expect",
+        )
+    inbox = InboxConfig(
+        dirs=tuple(
+            str(Path(d) if Path(d).is_absolute() else root / d) for d in inbox_dirs
+        ),
+        max_age_seconds=(
+            _as_duration(inbox_raw["max_age"], "assurance.inbox.max_age")
+            if "max_age" in inbox_raw
+            else None
+        ),
+        expect=tuple(expect),
+    )
     return AssuranceConfig(
+        inbox=inbox,
         fail_on=fail_on,
         baseline=baseline,
         output_dir=output_dir,

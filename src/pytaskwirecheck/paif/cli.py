@@ -120,9 +120,30 @@ def add_parser(sub: Any) -> None:
     c = asub.add_parser(
         "collect", help="merge PAIF files produced anywhere, in any order"
     )
-    c.add_argument("files", nargs="+")
+    c.add_argument("files", nargs="*", help="PAIF files (optional with --inbox)")
     gate_opts(c)
     c.add_argument("--enforce", action="append", default=None)
+    c.add_argument(
+        "--inbox",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="findings inbox (the tools' PAIF_OUTPUT_DIR); the latest report per "
+        "tool and scope counts (repeatable)",
+    )
+    c.add_argument(
+        "--max-age",
+        default=None,
+        metavar="DURATION",
+        help="flag inbox reports older than this, e.g. 26h (TASKWIRE.INBOX.STALE)",
+    )
+    c.add_argument(
+        "--expect",
+        action="append",
+        default=[],
+        metavar="TOOL",
+        help="tool that must have reported, e.g. StatGuardian (TASKWIRE.INBOX.MISSING)",
+    )
     c.set_defaults(func=cmd_collect)
 
     v = asub.add_parser("validate", help="validate PAIF documents")
@@ -191,6 +212,13 @@ def _fail_on(args: argparse.Namespace) -> Any:
     return None if args.fail_on == "never" else args.fail_on
 
 
+def _ago(seconds: int) -> str:
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds >= size:
+            return "%d%s" % (seconds // size, unit)
+    return "%ds" % seconds
+
+
 def _print_summary(
     report: Dict[str, Any], outputs: Dict[str, str], warnings: Sequence[str]
 ) -> None:
@@ -211,6 +239,18 @@ def _print_summary(
     trace = report.get("trace") or {}
     if trace.get("trace_id"):
         print("  trace %s" % trace["trace_id"])
+    for e in report.get("inbox", []):
+        print(
+            "  inbox %-18s %-14s %s ago%s, %d finding(s)%s"
+            % (
+                e["tool"],
+                e["scope_key"],
+                _ago(e["age_seconds"]),
+                " STALE" if e["stale"] else "",
+                e["findings"],
+                ", %d older superseded" % e["superseded"] if e["superseded"] else "",
+            )
+        )
     for c in report.get("correlations", [])[:10]:
         print(
             "  correlated %s <- %s (%s)"
@@ -301,7 +341,9 @@ def _load_all(paths: Sequence[str]) -> Tuple[list, List[Tuple[str, str]]]:
     return docs, bad
 
 
-def _unreadable_document(bad: Sequence[Tuple[str, str]], trace: Any) -> Any:
+def _unreadable_document(
+    bad: Sequence[Tuple[str, str]], trace: Any, extra: Sequence[Any] = ()
+) -> Any:
     """A PyTaskWireCheck document with one TASKWIRE.PAIF.INVALID per bad file."""
     from pytaskwirecheck import __version__
     from pytaskwirecheck.paif.model import (
@@ -338,6 +380,7 @@ def _unreadable_document(bad: Sequence[Tuple[str, str]], trace: Any) -> Any:
                 trace=own,
             )
         )
+    findings.extend(extra)
     return Document(
         tool="PyTaskWireCheck",
         tool_version=__version__,
@@ -358,6 +401,13 @@ def cmd_collect(args: argparse.Namespace) -> int:
         load_baseline,
     )
 
+    if not args.files and not args.inbox:
+        print(
+            "error: nothing to collect. Pass PAIF files, or --inbox DIR (the "
+            "directory the tools write to via PAIF_OUTPUT_DIR).",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
     docs, unreadable = _load_all(args.files)
     suppressions = load_baseline(args.baseline) if args.baseline else {}
     correlation = None
@@ -373,8 +423,34 @@ def cmd_collect(args: argparse.Namespace) -> int:
         trace = TraceContext(trace_ids[0], new_span_id())
     else:
         trace, _ = start_trace()
-    if unreadable:
-        docs.append(_unreadable_document(unreadable, trace))
+    inbox_entries: List[Dict[str, Any]] = []
+    extra_findings: list = []
+    if args.inbox:
+        from pytaskwirecheck.paif.inbox import read_inbox
+        from pytaskwirecheck.paif.model import Trace
+
+        max_age = parse_interval(args.max_age) if args.max_age else None
+        inbox = read_inbox(
+            args.inbox,
+            max_age_seconds=int(max_age) if max_age is not None else None,
+            expect=args.expect,
+            trace=Trace(trace.trace_id, trace.span_id),
+        )
+        explicit = {str(Path(f).resolve()) for f in args.files}
+        for path, doc in zip(inbox.paths, inbox.documents):
+            if str(Path(path).resolve()) not in explicit:
+                docs.append(doc)
+        for path, error in inbox.unreadable:
+            unreadable.append((path, error))
+            print(
+                "warning: skipped %s (%s). The rest of the inbox was still merged."
+                % (path, error),
+                file=sys.stderr,
+            )
+        inbox_entries = inbox.entries
+        extra_findings = inbox.findings
+    if unreadable or extra_findings:
+        docs.append(_unreadable_document(unreadable, trace, extra_findings))
     report = build_report(
         docs,
         correlation_id=correlation,
@@ -382,6 +458,8 @@ def cmd_collect(args: argparse.Namespace) -> int:
         trace={"trace_id": trace.trace_id, "span_id": trace.span_id},
         enforce=tuple(args.enforce or ()),
     )
+    if args.inbox:
+        report["inbox"] = inbox_entries
     report["redactions"] = redact_report(report)
     # Same default as `assure run` without a config: fail on high or worse.
     fail_on_arg = args.fail_on or "high"

@@ -203,6 +203,19 @@ class FreshnessConfig:
 
 
 @dataclass(frozen=True)
+class InboxConfig:
+    """``[assurance.inbox]``: PAIF reports dropped by tools that ran elsewhere.
+
+    Tools write a copy to ``PAIF_OUTPUT_DIR``; ``assure run`` merges the latest
+    report per tool and scope for every tool it did not run itself.
+    """
+
+    dirs: Tuple[str, ...] = ()
+    max_age_seconds: Optional[int] = None
+    expect: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class AssuranceConfig:
     """``[assurance]``: how ``pytaskwirecheck assure`` gates and reports."""
 
@@ -216,6 +229,7 @@ class AssuranceConfig:
     freshness: FreshnessConfig = field(default_factory=FreshnessConfig)
     webhook: AssuranceWebhookConfig = field(default_factory=AssuranceWebhookConfig)
     serve: AssuranceServeConfig = field(default_factory=AssuranceServeConfig)
+    inbox: InboxConfig = field(default_factory=InboxConfig)
 
 
 @dataclass(frozen=True)

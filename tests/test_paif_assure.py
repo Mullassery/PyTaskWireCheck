@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.server
 import json
 import sys
@@ -17,6 +18,7 @@ import pytest
 
 from pytaskwirecheck.api import Workflow
 from pytaskwirecheck.cli import main
+from pytaskwirecheck.config.loader import load_config
 from pytaskwirecheck.diagnostics.errors import ConfigError
 from pytaskwirecheck.paif.assure import run_assurance
 from pytaskwirecheck.paif.otel import OtlpExporter, parse_traceparent, start_trace
@@ -536,3 +538,139 @@ def test_collect_survives_a_bad_file(tmp_path, capsys):
     invalid = [r for r in rules if r[0] == "TASKWIRE.PAIF.INVALID"]
     assert len(invalid) == 2
     assert code == 1  # a missing tool report fails the gate instead of passing silently
+
+
+def _inbox_doc(tool, generated_at, rule, scope_key=None):
+    doc = {
+        "paif_version": "1.0",
+        "tool": {"name": tool, "version": "1"},
+        "generated_at": generated_at,
+        "findings": [
+            {
+                "rule_id": rule,
+                "severity": "low",
+                "category": "data_quality",
+                "resource": {"id": "dataset:orders", "type": "dataset"},
+                "message": rule,
+                "fingerprint": "sha256:" + hashlib.sha256(rule.encode()).hexdigest(),
+            }
+        ],
+    }
+    if scope_key:
+        doc["scope"] = {"mode": "incremental", "key": scope_key}
+    return doc
+
+
+def test_inbox_keeps_latest_per_tool_and_scope_and_flags_stale_and_missing(
+    tmp_path, capsys
+):
+    import datetime as dt
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    now = dt.datetime.now(dt.timezone.utc)
+    old = (now - dt.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    new = (now - dt.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    files = {
+        "statguardian-1.paif.json": _inbox_doc("StatGuardian", old, "SG.OLD"),
+        "statguardian-2.paif.json": _inbox_doc("StatGuardian", new, "SG.NEW"),
+        "pydbtguard-1.paif.json": _inbox_doc("PyDBTGuard", old, "DBT.X"),
+        "sg-eu.paif.json": _inbox_doc(
+            "StatGuardian", old, "SG.EU", scope_key="region=eu"
+        ),
+        "half.paif.json": None,
+        "ignored.paif.json.tmp": _inbox_doc("StatGuardian", new, "SG.TMP"),
+    }
+    for name, doc in files.items():
+        (inbox / name).write_text("{oops" if doc is None else json.dumps(doc))
+    code = main(
+        [
+            "assure",
+            "collect",
+            "--inbox",
+            str(inbox),
+            "--max-age",
+            "1d",
+            "--expect",
+            "PyAirflowTester",
+            "--json",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    rules = {f["rule_id"] for f in report["findings"]}
+    assert (
+        "SG.NEW" in rules and "SG.OLD" not in rules
+    )  # newer run of the same slice wins
+    assert "SG.EU" in rules  # another scope is a different slice, kept
+    assert "SG.TMP" not in rules  # half-written temp files are never read
+    stale = {
+        (f["resource"]["id"], f["evidence"]["scope_key"])
+        for f in report["findings"]
+        if f["rule_id"] == "TASKWIRE.INBOX.STALE"
+    }
+    assert stale == {
+        ("pytaskwirecheck.tool:PyDBTGuard", "full"),
+        ("pytaskwirecheck.tool:StatGuardian", "region=eu"),
+    }
+    assert "TASKWIRE.INBOX.MISSING" in rules
+    assert "TASKWIRE.PAIF.INVALID" in rules
+    sg = next(
+        e
+        for e in report["inbox"]
+        if e["tool"] == "StatGuardian" and e["scope_key"] == "full"
+    )
+    assert sg["superseded"] == 1 and not sg["stale"]
+    assert code == 1  # the missing tool is high severity
+
+
+def test_collect_with_nothing_is_a_usage_error(capsys):
+    assert main(["assure", "collect"]) == 2
+    assert "--inbox" in capsys.readouterr().err
+
+
+def test_assure_run_merges_inbox_reports_of_tools_it_did_not_run(tmp_path, capsys):
+    import datetime as dt
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    recent = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    # ToolA's old report is replaced by this run; ToolC only ever reports here.
+    (inbox / "toola.paif.json").write_text(
+        json.dumps(_inbox_doc("ToolA", recent, "A.OLD"))
+    )
+    (inbox / "toolc.paif.json").write_text(
+        json.dumps(_inbox_doc("ToolC", recent, "C.NIGHTLY"))
+    )
+    root = _project(
+        tmp_path,
+        extra=textwrap.dedent(
+            """
+            [assurance.inbox]
+            dirs = ["inbox"]
+            max_age = "1d"
+            expect = ["ToolA", "ToolC", "ToolD"]
+            """
+        ),
+    )
+    cfg = str(root / "pytaskwirecheck.toml")
+    main(["--config", cfg, "assure", "run", "tool_a", "--json", "--no-history"])
+    report = json.loads(capsys.readouterr().out)
+    rules = {f["rule_id"] for f in report["findings"]}
+    assert "C.NIGHTLY" in rules  # merged from the inbox
+    assert "A.OLD" not in rules and "TOOLA.R1" in rules  # this run's ToolA wins
+    missing = [
+        f["resource"]["name"]
+        for f in report["findings"]
+        if f["rule_id"] == "TASKWIRE.INBOX.MISSING"
+    ]
+    assert missing == ["ToolD"]
+    used = {e["tool"]: e["used"] for e in report["inbox"]}
+    assert used == {"ToolA": False, "ToolC": True}
+
+
+def test_inbox_config_is_validated(tmp_path):
+    root = _project(tmp_path, extra='[assurance.inbox]\nexpect = "StatGuardian"\n')
+    with pytest.raises(ConfigError, match="expect must be a list"):
+        load_config(root / "pytaskwirecheck.toml")
