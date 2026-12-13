@@ -670,6 +670,44 @@ def test_assure_run_merges_inbox_reports_of_tools_it_did_not_run(tmp_path, capsy
     assert used == {"ToolA": False, "ToolC": True}
 
 
+def test_inbox_keeps_each_command_of_a_tool(tmp_path):
+    """PyAPICheck discover and diff answer different questions: a newer diff
+    must not replace the discover findings (it did, before the inbox keyed on
+    the command)."""
+    from pytaskwirecheck.paif.inbox import read_inbox
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    for name, when, rule, command in (
+        (
+            "a.paif.json",
+            "2026-12-14T10:00:00Z",
+            "API.RISK.NO_AUTH",
+            ["pyapicheck", "discover", "s.yaml"],
+        ),
+        (
+            "b.paif.json",
+            "2026-12-14T11:00:00Z",
+            "API.DRIFT.REMOVED",
+            ["pyapicheck", "diff", "a", "b"],
+        ),
+        (
+            "c.paif.json",
+            "2026-12-14T12:00:00Z",
+            "API.DRIFT.NEW",
+            ["pyapicheck", "--x", "diff", "a", "c"],
+        ),
+    ):
+        doc = _inbox_doc("PyAPICheck", when, rule)
+        doc["provenance"] = {"command": command, "inputs": []}
+        (inbox / name).write_text(json.dumps(doc))
+    result = read_inbox([str(inbox)])
+    rules = sorted(d.findings[0].rule_id for d in result.documents)
+    assert rules == ["API.DRIFT.NEW", "API.RISK.NO_AUTH"]
+    commands = {e["command"]: e["superseded"] for e in result.entries}
+    assert commands == {"diff": 1, "discover": 0}
+
+
 def test_inbox_config_is_validated(tmp_path):
     root = _project(tmp_path, extra='[assurance.inbox]\nexpect = "StatGuardian"\n')
     with pytest.raises(ConfigError, match="expect must be a list"):

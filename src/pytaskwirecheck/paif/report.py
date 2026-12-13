@@ -168,14 +168,8 @@ def _impact_map(findings: Sequence[Finding]) -> Dict[str, Dict[str, Any]]:
     ``dataset:orders``.
     """
     impacts: Dict[str, Dict[str, Any]] = {}
-    spof: Set[str] = set()
     for f in findings:
-        if f.tool != _IMPACT_TOOL:
-            continue
-        if f.rule_id == "BLAST.SINGLE_POINT_OF_FAILURE":
-            spof.add(f.resource.id)
-            continue
-        if f.rule_id != "BLAST.IMPACT":
+        if f.tool != _IMPACT_TOOL or f.rule_id != "BLAST.IMPACT":
             continue
         ev = f.evidence or {}
         entry = {
@@ -183,7 +177,8 @@ def _impact_map(findings: Sequence[Finding]) -> Dict[str, Dict[str, Any]]:
             "criticality": float(ev.get("criticality") or 0.0),
             "blast_radius": float(ev.get("blast_radius_score") or 0.0),
             "reaches": int(ev.get("total_impacted") or 0),
-            "single_point_of_failure": bool(ev.get("single_point_of_failure")),
+            # Nodes for which this resource is the only input.
+            "sole_input_of": len(ev.get("sole_input_of") or []),
             "reached": [
                 r.resource for r in f.related_resources if r.relation == "downstream"
             ][:10],
@@ -192,9 +187,6 @@ def _impact_map(findings: Sequence[Finding]) -> Dict[str, Dict[str, Any]]:
         names.update(r.resource for r in f.related_resources if r.relation == "same_as")
         for name in names:
             impacts[name] = entry
-    for entry in impacts.values():
-        if entry["resource"] in spof:
-            entry["single_point_of_failure"] = True
     return impacts
 
 
@@ -236,9 +228,11 @@ def _prioritize(findings: Sequence[Finding]) -> Tuple[List[Dict[str, Any]], str]
                     f.severity,
                     where,
                     impact["reaches"],
-                    ", a single point of failure"
-                    if impact["single_point_of_failure"]
-                    else "",
+                    (
+                        ", the only input of %d of them" % impact["sole_input_of"]
+                        if impact["sole_input_of"]
+                        else ""
+                    ),
                     impact["criticality"] * 100,
                 )
             )

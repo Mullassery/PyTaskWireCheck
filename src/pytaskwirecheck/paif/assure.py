@@ -228,7 +228,7 @@ def _merge_inbox(
     A tool that ran now replaces its own inbox report for the same scope;
     every other tool's latest report is merged as it is (stale ones flagged).
     """
-    from pytaskwirecheck.paif.inbox import read_inbox
+    from pytaskwirecheck.paif.inbox import read_inbox, report_identity
 
     result = read_inbox(
         inbox.dirs,
@@ -236,12 +236,12 @@ def _merge_inbox(
         expect=inbox.expect,
         trace=trace,
     )
-    fresh = {(d.tool, d.scope.key if d.scope else "full") for d in docs}
+    fresh = {report_identity(d) for d in docs}
     fresh_tools = {d.tool for d in docs}
     merged = list(docs)
     entries = []
     for path, doc, entry in zip(result.paths, result.documents, result.entries):
-        key = (doc.tool, doc.scope.key if doc.scope else "full")
+        key = report_identity(doc)
         entry = dict(entry, used=key not in fresh)
         entries.append(entry)
         if key not in fresh:

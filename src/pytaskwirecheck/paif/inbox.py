@@ -50,6 +50,25 @@ def _scope_key(doc: Document) -> str:
     return doc.scope.key if doc.scope is not None else "full"
 
 
+def _subcommand(doc: Document) -> str:
+    """The tool's command (``diff``, ``discover``, ``check``), from provenance."""
+    if doc.provenance is None:
+        return ""
+    for arg in doc.provenance.command[1:]:
+        if not arg.startswith("-"):
+            return Path(arg).name if "/" in arg else arg
+    return ""
+
+
+def report_identity(doc: Document) -> Tuple[str, str, str]:
+    """What a newer inbox report replaces: the same tool, command and scope.
+
+    Two commands of one tool (PyAPICheck ``discover`` and ``diff``) answer
+    different questions, so neither replaces the other's findings.
+    """
+    return (doc.tool, _subcommand(doc), _scope_key(doc))
+
+
 def _finding(
     rule: str,
     severity: str,
@@ -100,8 +119,8 @@ def read_inbox(
 
     now = now or _dt.datetime.now(_dt.timezone.utc)
     result = InboxResult()
-    latest: Dict[Tuple[str, str], Tuple[_dt.datetime, str, Document]] = {}
-    superseded: Dict[Tuple[str, str], int] = {}
+    latest: Dict[Tuple[str, str, str], Tuple[_dt.datetime, str, Document]] = {}
+    superseded: Dict[Tuple[str, str, str], int] = {}
     for directory in directories:
         root = Path(directory)
         if not root.is_dir():
@@ -122,7 +141,7 @@ def read_inbox(
             when = parse_time(doc.generated_at) or _dt.datetime.fromtimestamp(
                 path.stat().st_mtime, _dt.timezone.utc
             )
-            key = (doc.tool, _scope_key(doc))
+            key = report_identity(doc)
             current = latest.get(key)
             if current is None or (when, str(path)) > (current[0], current[1]):
                 if current is not None:
@@ -132,7 +151,7 @@ def read_inbox(
                 superseded[key] = superseded.get(key, 0) + 1
 
     seen_tools = set()
-    for (tool, scope_key), (when, doc_path, doc) in sorted(latest.items()):
+    for (tool, command, scope_key), (when, doc_path, doc) in sorted(latest.items()):
         seen_tools.add(tool)
         age = max(0.0, (now - when).total_seconds())
         stale = max_age_seconds is not None and age > max_age_seconds
@@ -141,12 +160,13 @@ def read_inbox(
         result.entries.append(
             {
                 "tool": tool,
+                "command": command,
                 "scope_key": scope_key,
                 "path": doc_path,
                 "generated_at": doc.generated_at,
                 "age_seconds": int(age),
                 "stale": stale,
-                "superseded": superseded.get((tool, scope_key), 0),
+                "superseded": superseded.get((tool, command, scope_key), 0),
                 "findings": len(doc.findings),
             }
         )
@@ -156,19 +176,28 @@ def read_inbox(
                     "TASKWIRE.INBOX.STALE",
                     "medium",
                     tool,
-                    "%s last reported %s ago (scope %s), older than the allowed %s; "
+                    "%s %slast reported %s ago (scope %s), older than the allowed %s; "
                     "its findings are included but may be out of date"
-                    % (tool, _age(age), scope_key, _age(max_age_seconds or 0)),
+                    % (
+                        tool,
+                        "%s " % command if command else "",
+                        _age(age),
+                        scope_key,
+                        _age(max_age_seconds or 0),
+                    ),
                     evidence={
                         "generated_at": doc.generated_at,
                         "age_seconds": int(age),
                         "max_age_seconds": max_age_seconds,
                         "scope_key": scope_key,
+                        "command": command,
                         "path": doc_path,
                     },
                     recommendation="Run %s again (or check its schedule) so this "
                     "report reflects the current pipeline." % tool,
-                    discriminator=scope_key,
+                    discriminator="%s|%s" % (command, scope_key)
+                    if command
+                    else scope_key,
                     trace=trace,
                 )
             )

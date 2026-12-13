@@ -247,10 +247,10 @@ def _print_summary(
         print("  trace %s" % trace["trace_id"])
     for e in report.get("inbox", []):
         print(
-            "  inbox %-18s %-14s %s ago%s, %d finding(s)%s"
+            "  inbox %-18s %-24s %s ago%s, %d finding(s)%s"
             % (
                 e["tool"],
-                e["scope_key"],
+                "%s %s" % (e.get("command") or "", e["scope_key"]),
                 _ago(e["age_seconds"]),
                 " STALE" if e["stale"] else "",
                 e["findings"],
