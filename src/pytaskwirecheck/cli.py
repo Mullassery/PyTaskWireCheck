@@ -13,7 +13,7 @@ import os
 import sys
 import uuid
 from pathlib import Path
-from typing import List, Optional, Sequence, TextIO
+from typing import Iterable, List, Optional, Sequence, TextIO
 
 from pytaskwirecheck import __version__
 from pytaskwirecheck.cache.policy import build_store, decide
@@ -38,6 +38,7 @@ from pytaskwirecheck.logging.artifacts import ArtifactWriter
 from pytaskwirecheck.logging.structured import StructuredLogger
 from pytaskwirecheck.notifications.base import RunNotification
 from pytaskwirecheck.notifications.webhook import WebhookNotifier
+from pytaskwirecheck.paif.model import PaifError
 from pytaskwirecheck.processes.signals import install_cancel_handlers
 from pytaskwirecheck.tui.app import LiveDashboard
 from pytaskwirecheck.tui.renderer import PlainReporter
@@ -249,6 +250,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_history.add_argument("--json", action="store_true")
     p_history.set_defaults(func=cmd_history)
+
+    # assure (PAIF pipeline assurance)
+    from pytaskwirecheck.paif.cli import add_parser as _add_assure
+
+    _add_assure(sub)
 
     return parser
 
@@ -522,6 +528,23 @@ def cmd_run(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _relative_changes(root: Path, paths: "Iterable[str]") -> "set[str]":
+    """Changed paths relative to ``root``.
+
+    ``watchfiles`` yields plain strings (not ``Path``), possibly through a
+    symlinked root (``/tmp`` vs ``/private/tmp`` on macOS); paths that do
+    not resolve under the root are ignored.
+    """
+    resolved_root = Path(root).resolve()
+    out = set()
+    for raw in paths:
+        try:
+            out.add(Path(raw).resolve().relative_to(resolved_root).as_posix())
+        except ValueError:
+            continue
+    return out
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     """Watch the project and rerun tasks affected by changed files."""
     try:
@@ -550,7 +573,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
     print("Watching %s for changes (Ctrl-C to stop)" % root, flush=True)
     try:
         for changes in watch(root, debounce=int(args.debounce_ms)):
-            changed_paths = {str(path.relative_to(root)) for _change, path in changes}
+            changed_paths = _relative_changes(root, (path for _change, path in changes))
             affected = affected_tasks(graph, changed_paths)
             if selected_scope is not None:
                 affected &= selected_scope
@@ -837,6 +860,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _err(sys.stderr, str(exc))
         return EXIT_GRAPH
     except PyTaskWireCheckError as exc:
+        _err(sys.stderr, str(exc))
+        return EXIT_USAGE
+    except PaifError as exc:
         _err(sys.stderr, str(exc))
         return EXIT_USAGE
     except BrokenPipeError:  # pragma: no cover

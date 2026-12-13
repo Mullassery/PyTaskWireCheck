@@ -60,3 +60,18 @@ def test_missing_watchfiles_is_actionable(monkeypatch, tmp_path, capsys):
     code = main(["--config", str(root / "pytaskwirecheck.toml"), "watch"])
     assert code == 2
     assert "pytaskwirecheck[watch]" in capsys.readouterr().err
+
+
+def test_watch_accepts_string_paths_like_real_watchfiles(monkeypatch, tmp_path):
+    """watchfiles yields ``(Change, str)``; a str has no ``relative_to``."""
+    root = _project(tmp_path)
+
+    def fake_watch(path, debounce=300):
+        yield {(1, str(root / "src" / "app.py")), (1, "/elsewhere/outside.py")}
+        raise KeyboardInterrupt
+
+    module = types.ModuleType("watchfiles")
+    module.watch = fake_watch
+    monkeypatch.setitem(sys.modules, "watchfiles", module)
+    code = main(["--config", str(root / "pytaskwirecheck.toml"), "watch"])
+    assert code == 130

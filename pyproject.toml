@@ -50,6 +50,7 @@ dev = [
     "pytest-cov>=4.0",
     "ruff>=0.1.0",
     "mypy>=1.0",
+    "jsonschema>=4.17",
 ]
 release = [
     "build>=1.0",
@@ -85,6 +86,9 @@ select = ["E", "F", "I", "N", "W"]
 [tool.ruff.lint.per-file-ignores]
 # Test files embed long subprocess command strings in configuration fixtures.
 "tests/*" = ["E501"]
+# Scheduler/CI templates and inline CSS read better unwrapped.
+"src/pytaskwirecheck/paif/cli.py" = ["E501"]
+"src/pytaskwirecheck/paif/html.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

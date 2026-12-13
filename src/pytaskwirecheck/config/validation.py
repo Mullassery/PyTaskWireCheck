@@ -9,6 +9,7 @@ fields, wrong types, out-of-workspace paths, and unsupported versions all raise
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -17,8 +18,13 @@ from pytaskwirecheck.config.schema import (
     DEFAULT_RELEVANT_ENV,
     MAX_WORKERS_LIMIT,
     SUPPORTED_CONFIG_VERSIONS,
+    AssuranceConfig,
+    AssuranceServeConfig,
+    AssuranceWebhookConfig,
     CacheConfig,
+    CountRule,
     ExecutionConfig,
+    FreshnessConfig,
     HistoryConfig,
     NotificationsConfig,
     ProjectConfig,
@@ -36,6 +42,7 @@ _TOP_LEVEL_KEYS = {
     "cache",
     "history",
     "notifications",
+    "assurance",
 }
 _PROJECT_KEYS = {"name", "version", "root"}
 _EXECUTION_KEYS = {
@@ -69,7 +76,47 @@ _TASK_KEYS = {
     "shell",
     "description",
     "max_output_bytes",
+    "paif_report",
 }
+_ASSURANCE_KEYS = {
+    "fail_on",
+    "baseline",
+    "output_dir",
+    "formats",
+    "enforce",
+    "count_rules",
+    "freshness",
+    "webhook",
+    "serve",
+}
+_PAIF_CHECK_KINDS = (
+    "datatypes",
+    "nullability",
+    "uniqueness",
+    "freshness",
+    "consent",
+    "pii",
+    "late_data",
+    "scd_integrity",
+    "counts",
+)
+_COUNT_RULE_KEYS = {
+    "name",
+    "source",
+    "target",
+    "expected",
+    "compare",
+    "tolerance",
+    "minus",
+    "severity",
+}
+_COUNT_COMPARES = ("equal", "target_le_source", "target_ge_source", "within")
+_COUNT_REF_RE = re.compile(r"^[a-z][a-z0-9_.\-]*:[^#]+(#[a-z_]+)?$")
+_ASSURANCE_WEBHOOK_KEYS = {"url", "secret_env", "on", "timeout_seconds", "max_attempts"}
+_ASSURANCE_SERVE_KEYS = {"host", "port", "secret_env", "path"}
+_PAIF_SEVERITIES = ("critical", "high", "medium", "low", "info")
+_PAIF_FORMATS = ("json", "sarif", "html")
+_PAIF_WEBHOOK_EVENTS = ("always", "failure", "new_findings")
 _RETRY_KEYS = {
     "max_attempts",
     "delay_seconds",
@@ -553,6 +600,15 @@ def _build_task(task_id: str, raw: Any, root: Path) -> TaskConfig:
         table.get("description", ""), "%s.description" % location, task=task_id
     )
 
+    paif_raw = table.get("paif_report", [])
+    if isinstance(paif_raw, str):
+        paif_raw = [paif_raw]
+    paif_reports = _as_str_list(paif_raw, "%s.paif_report" % location, task=task_id)
+    for index, rel in enumerate(paif_reports):
+        _ensure_relative_within_root(
+            rel, root, "%s.paif_report[%d]" % (location, index), task=task_id
+        )
+
     return TaskConfig(
         id=task_id,
         command=command,
@@ -568,6 +624,203 @@ def _build_task(task_id: str, raw: Any, root: Path) -> TaskConfig:
         shell=shell,
         description=description,
         resources=ResourceLimits(max_output_bytes=max_output),
+        paif_reports=paif_reports,
+    )
+
+
+_DURATION_RE = re.compile(r"^(\d+)([smhd])$")
+
+
+def _as_duration(value: Any, location: str) -> int:
+    """Seconds from an integer or a string such as ``"30m"`` / ``"2h"`` / ``"1d"``."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str):
+        match = _DURATION_RE.match(value.strip())
+        if match:
+            return (
+                int(match.group(1))
+                * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2)]
+            )
+    raise ConfigError(
+        "expected seconds or a duration such as '30m', '2h', '1d'", location=location
+    )
+
+
+def _build_assurance(raw: Mapping[str, Any], root: Path) -> AssuranceConfig:
+    table = _require_table(raw.get("assurance", {}), "assurance")
+    _reject_unknown(table, _ASSURANCE_KEYS, "assurance")
+    fail_on: Optional[str] = _as_str(table.get("fail_on", "high"), "assurance.fail_on")
+    if fail_on == "never":
+        fail_on = None
+    elif fail_on not in _PAIF_SEVERITIES:
+        raise ConfigError(
+            "fail_on must be 'never' or one of %s" % ", ".join(_PAIF_SEVERITIES),
+            location="assurance.fail_on",
+        )
+    baseline = table.get("baseline")
+    if baseline is not None:
+        baseline = _as_str(baseline, "assurance.baseline")
+        _ensure_relative_within_root(baseline, root, "assurance.baseline")
+    output_dir = _as_str(
+        table.get("output_dir", ".pytaskwirecheck/assurance"), "assurance.output_dir"
+    )
+    _ensure_relative_within_root(output_dir, root, "assurance.output_dir")
+    formats = _as_str_list(
+        table.get("formats", list(_PAIF_FORMATS)), "assurance.formats"
+    )
+    bad = [f for f in formats if f not in _PAIF_FORMATS]
+    if bad:
+        raise ConfigError(
+            "unknown report format(s): %s" % ", ".join(bad),
+            location="assurance.formats",
+        )
+
+    enforce = _as_str_list(table.get("enforce", []), "assurance.enforce")
+    bad = [k for k in enforce if k not in _PAIF_CHECK_KINDS]
+    if bad:
+        raise ConfigError(
+            "unknown check kind(s): %s" % ", ".join(bad),
+            location="assurance.enforce",
+        )
+
+    rules_raw = table.get("count_rules", [])
+    if not isinstance(rules_raw, list):
+        raise ConfigError(
+            "expected an array of tables", location="assurance.count_rules"
+        )
+    count_rules = []
+    names = set()
+    for index, rule in enumerate(rules_raw):
+        where = "assurance.count_rules[%d]" % index
+        rule = _require_table(rule, where)
+        _reject_unknown(rule, _COUNT_RULE_KEYS, where)
+        name = _as_str(rule.get("name", "rule-%d" % (index + 1)), where + ".name")
+        if name in names:
+            raise ConfigError("duplicate count rule name '%s'" % name, location=where)
+        names.add(name)
+        refs = {}
+        for key in ("source", "target"):
+            value = rule.get(key)
+            if value is not None:
+                value = _as_str(value, "%s.%s" % (where, key))
+                if not _COUNT_REF_RE.match(value):
+                    raise ConfigError(
+                        "expected '<type>:<name>' optionally followed by '#stage'",
+                        location="%s.%s" % (where, key),
+                    )
+            refs[key] = value
+        if refs["target"] is None:
+            raise ConfigError("a count rule needs a target", location=where)
+        expected = rule.get("expected")
+        if expected is not None:
+            expected = _as_int(expected, where + ".expected", minimum=0)
+        if (refs["source"] is None) == (expected is None):
+            raise ConfigError(
+                "a count rule needs exactly one of 'source' or 'expected'",
+                location=where,
+            )
+        compare = _as_str(rule.get("compare", "equal"), where + ".compare")
+        if compare not in _COUNT_COMPARES:
+            raise ConfigError(
+                "compare must be one of %s" % ", ".join(_COUNT_COMPARES),
+                location=where + ".compare",
+            )
+        tolerance = float(
+            _as_number(rule.get("tolerance", 0.0), where + ".tolerance", minimum=0.0)
+        )
+        minus = _as_str_list(rule.get("minus", []), where + ".minus")
+        for ref in minus:
+            if not _COUNT_REF_RE.match(ref):
+                raise ConfigError(
+                    "not a count ref: %s" % ref, location=where + ".minus"
+                )
+        severity = _as_str(rule.get("severity", "critical"), where + ".severity")
+        if severity not in _PAIF_SEVERITIES:
+            raise ConfigError(
+                "severity must be one of %s" % ", ".join(_PAIF_SEVERITIES),
+                location=where + ".severity",
+            )
+        count_rules.append(
+            CountRule(
+                name=name,
+                target=refs["target"],
+                source=refs["source"],
+                expected=expected,
+                compare=compare,
+                tolerance=tolerance,
+                minus=minus,
+                severity=severity,
+            )
+        )
+
+    fresh = _require_table(table.get("freshness", {}), "assurance.freshness")
+    _reject_unknown(fresh, {"default_sla", "sla", "min_score"}, "assurance.freshness")
+    default_sla = fresh.get("default_sla")
+    if default_sla is not None:
+        default_sla = _as_duration(default_sla, "assurance.freshness.default_sla")
+    sla_table = _require_table(fresh.get("sla", {}), "assurance.freshness.sla")
+    slas = {
+        str(rid): _as_duration(v, "assurance.freshness.sla.%s" % rid)
+        for rid, v in sla_table.items()
+    }
+    min_score = fresh.get("min_score")
+    if min_score is not None:
+        min_score = _as_number(min_score, "assurance.freshness.min_score", minimum=0.0)
+        if min_score > 100:
+            raise ConfigError(
+                "min_score is a 0-100 score", location="assurance.freshness.min_score"
+            )
+    freshness = FreshnessConfig(
+        default_sla_seconds=default_sla, slas=slas, min_score=min_score
+    )
+
+    hook = _require_table(table.get("webhook", {}), "assurance.webhook")
+    _reject_unknown(hook, _ASSURANCE_WEBHOOK_KEYS, "assurance.webhook")
+    on = _as_str_list(hook.get("on", ["failure"]), "assurance.webhook.on")
+    bad = [e for e in on if e not in _PAIF_WEBHOOK_EVENTS]
+    if bad:
+        raise ConfigError(
+            "unknown webhook event(s): %s" % ", ".join(bad),
+            location="assurance.webhook.on",
+        )
+    webhook = AssuranceWebhookConfig(
+        url=_as_str(hook.get("url", ""), "assurance.webhook.url"),
+        secret_env=_as_str(hook.get("secret_env", ""), "assurance.webhook.secret_env"),
+        on=on,
+        timeout_seconds=_as_number(
+            hook.get("timeout_seconds", 5.0),
+            "assurance.webhook.timeout_seconds",
+            exclusive_minimum=0.0,
+        ),
+        max_attempts=_as_int(
+            hook.get("max_attempts", 2), "assurance.webhook.max_attempts", minimum=1
+        ),
+    )
+
+    srv = _require_table(table.get("serve", {}), "assurance.serve")
+    _reject_unknown(srv, _ASSURANCE_SERVE_KEYS, "assurance.serve")
+    path = _as_str(srv.get("path", "/paif/trigger"), "assurance.serve.path")
+    if not path.startswith("/"):
+        raise ConfigError("path must start with '/'", location="assurance.serve.path")
+    serve = AssuranceServeConfig(
+        host=_as_str(srv.get("host", "127.0.0.1"), "assurance.serve.host"),
+        port=_as_int(srv.get("port", 8787), "assurance.serve.port", minimum=1),
+        secret_env=_as_str(
+            srv.get("secret_env", "PAIF_WEBHOOK_SECRET"), "assurance.serve.secret_env"
+        ),
+        path=path,
+    )
+    return AssuranceConfig(
+        fail_on=fail_on,
+        baseline=baseline,
+        output_dir=output_dir,
+        formats=formats,
+        enforce=enforce,
+        count_rules=tuple(count_rules),
+        freshness=freshness,
+        webhook=webhook,
+        serve=serve,
     )
 
 
@@ -588,6 +841,7 @@ def build_workflow(
     cache = _build_cache(raw)
     history = _build_history(raw)
     notifications = _build_notifications(raw)
+    assurance = _build_assurance(raw, root)
 
     tasks_raw = _require_table(raw.get("tasks", {}), "tasks")
     if not tasks_raw:
@@ -607,6 +861,7 @@ def build_workflow(
         cache=cache,
         history=history,
         notifications=notifications,
+        assurance=assurance,
     )
 
 

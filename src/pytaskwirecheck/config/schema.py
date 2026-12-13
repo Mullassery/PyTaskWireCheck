@@ -93,6 +93,9 @@ class TaskConfig:
     shell: bool = False
     description: str = ""
     resources: ResourceLimits = field(default_factory=ResourceLimits)
+    #: PAIF documents this task writes, relative to the project root. Read by
+    #: ``pytaskwirecheck assure``; ignored by ``run``.
+    paif_reports: Tuple[str, ...] = ()
 
     @property
     def cache_eligible(self) -> bool:
@@ -150,6 +153,72 @@ class HistoryConfig:
 
 
 @dataclass(frozen=True)
+class AssuranceWebhookConfig:
+    """Outbound webhook that receives a signed report summary."""
+
+    url: str = ""
+    secret_env: str = ""
+    on: Tuple[str, ...] = ("failure",)
+    timeout_seconds: float = 5.0
+    max_attempts: int = 2
+
+
+@dataclass(frozen=True)
+class AssuranceServeConfig:
+    """Inbound webhook server that triggers assurance runs."""
+
+    host: str = "127.0.0.1"
+    port: int = 8787
+    secret_env: str = "PAIF_WEBHOOK_SECRET"
+    path: str = "/paif/trigger"
+
+
+@dataclass(frozen=True)
+class CountRule:
+    """``[[assurance.count_rules]]``: a row-count reconciliation.
+
+    ``source``/``target``/``minus`` are count refs: a resource id, optionally
+    with ``#stage`` (``dataset:orders#dropped_late``). The target count, after
+    adding back every ``minus`` ref, is compared with ``source`` (or with
+    ``expected``).
+    """
+
+    name: str
+    target: str
+    source: Optional[str] = None
+    expected: Optional[int] = None
+    compare: str = "equal"
+    tolerance: float = 0.0
+    minus: Tuple[str, ...] = ()
+    severity: str = "critical"
+
+
+@dataclass(frozen=True)
+class FreshnessConfig:
+    """``[assurance.freshness]``: SLAs and the minimum acceptable score."""
+
+    default_sla_seconds: Optional[int] = None
+    slas: Mapping[str, int] = field(default_factory=dict)
+    min_score: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class AssuranceConfig:
+    """``[assurance]``: how ``pytaskwirecheck assure`` gates and reports."""
+
+    fail_on: Optional[str] = "high"
+    baseline: Optional[str] = None
+    output_dir: str = ".pytaskwirecheck/assurance"
+    formats: Tuple[str, ...] = ("json", "sarif", "html")
+    #: Check kinds every data resource in the run must have passed.
+    enforce: Tuple[str, ...] = ()
+    count_rules: Tuple[CountRule, ...] = ()
+    freshness: FreshnessConfig = field(default_factory=FreshnessConfig)
+    webhook: AssuranceWebhookConfig = field(default_factory=AssuranceWebhookConfig)
+    serve: AssuranceServeConfig = field(default_factory=AssuranceServeConfig)
+
+
+@dataclass(frozen=True)
 class ProjectConfig:
     """Project-level metadata and the resolved workspace root."""
 
@@ -169,6 +238,7 @@ class WorkflowConfig:
     cache: CacheConfig = field(default_factory=CacheConfig)
     history: HistoryConfig = field(default_factory=HistoryConfig)
     notifications: NotificationsConfig = field(default_factory=NotificationsConfig)
+    assurance: AssuranceConfig = field(default_factory=AssuranceConfig)
 
     def task_ids(self) -> List[str]:
         return list(self.tasks.keys())
