@@ -1,4 +1,4 @@
-"""Copy the family tool list and module into every tool of the family.
+"""Copy the family tool list, its module and the PAIF writer into the tools.
 
 ``family/registry.json`` (the tool list) and ``family/_family.py`` (the
 module that reads it) are kept here. Each tool ships them inside its package
@@ -11,6 +11,11 @@ Two tools take only the data file:
   so it has its own reader (``pydeepmesh/family.py``) for the same file and
   the same report format.
 * PyPerfGuard is a Rust binary; it compiles the file in with ``include_str!``.
+
+``family/_paif.py`` is the PAIF writer the Python tools without a PAIF module
+of their own ship as ``_paif.py`` (``WRITER_TARGETS``). The shared files are
+written so that ruff and black leave them unchanged at any line length the
+tools use, so each tool's formatter check passes on its copy.
 
 Usage, from a checkout where the tools sit side by side::
 
@@ -29,6 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REGISTRY = HERE / "registry.json"
 MODULE = HERE / "_family.py"
+WRITER = HERE / "_paif.py"
 
 # Repository -> package directory, relative to the repository root.
 TARGETS = {
@@ -50,6 +56,22 @@ TARGETS = {
     "PyReverseETL": "python/pyreverseetl",
 }
 DATA_ONLY = {"PyDeepMesh", "PyPerfGuard"}
+# Tools that ship the shared PAIF writer as ``_paif.py``. StatGuardian,
+# PyTaskWireCheck, PyDeepMesh and PyPerfGuard have their own PAIF code.
+WRITER_TARGETS = {
+    "CodeAtlas",
+    "PyAirflowTester",
+    "PyDBTGuard",
+    "PyBeamGuard",
+    "PyAPICheck",
+    "PyBlastRadius",
+    "PyDependencyCheck",
+    "PyNetworkIntel",
+    "PySynthData",
+    "PyStreamXL",
+    "PyWeatherEnriched",
+    "PyReverseETL",
+}
 
 
 def plan(root: Path) -> list[tuple[str, Path, bytes]]:
@@ -62,12 +84,15 @@ def plan(root: Path) -> list[tuple[str, Path, bytes]]:
             f"{sorted(set(TARGETS) - names)}"
         )
     module = MODULE.read_bytes()
+    writer = WRITER.read_bytes()
     out = []
     for repo, package in TARGETS.items():
         base = root / repo / package
         out.append((repo, base / "_family.json", registry))
         if repo not in DATA_ONLY:
             out.append((repo, base / "_family.py", module))
+        if repo in WRITER_TARGETS:
+            out.append((repo, base / "_paif.py", writer))
     return out
 
 
