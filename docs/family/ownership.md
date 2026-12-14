@@ -1,6 +1,6 @@
 # Data Pipeline Reliability & Quality — who owns what
 
-Fifteen tools that work as one system, one rule: **every capability has exactly one owner.** Other tools
+Sixteen tools that work as one system, one rule: **every capability has exactly one owner.** Other tools
 may *read* an owner's output (through PAIF), but they do not compute the same
 thing again. When two tools touch the same artifact (a dbt `manifest.json`, an
 Airflow DAG file), they ask different questions of it, and this page says which.
@@ -20,7 +20,7 @@ answers the question of one phase, and every phase has an owner.
 | 3. Dependencies and exposure | Are the libraries, hosts and APIs the pipeline relies on safe? | PyDependencyCheck, PyDeepMesh, PyNetworkIntel, PyAPICheck | In CI and on a schedule |
 | 4. Ingest | Did the data that arrived match its contract, on time, with consent? | StatGuardian (`validate`, `stream`, `consent`), PyStreamXL and PyWeatherEnriched as sources | On every load or window |
 | 5. Transform | Are incremental loads, SCD2 history and batch/stream merges correct? | PyDBTGuard (configuration), StatGuardian (`scd2`, `unify`, data checks) | After every build |
-| 6. Serve | Is what reaches dashboards, exposures and reverse-ETL fresh, typed and allowed? | StatGuardian (freshness, types), PyDBTGuard (exposures, PII to exposures) | Before data is used |
+| 6. Serve and activate | Is what reaches dashboards, exposures and reverse-ETL fresh, typed and allowed, and did every row reach its destination? | StatGuardian (freshness, types), PyDBTGuard (exposures, PII to exposures), PyReverseETL (rows sent, refused and held back at export) | Before data is used, and on every sync |
 | 7. Operate | Is it fast enough, and what breaks if this fails? | PyPerfGuard, PyBlastRadius | On a schedule and after incidents |
 | 8. Assure (across all phases) | Taken together, can we ship and trust this run? | PyTaskWireCheck | After any tool runs |
 | Test data (supports 2 and 5) | Can we test without production data? | PySynthData | When fixtures are built |
@@ -93,6 +93,7 @@ What flows between them, so findings join up in one view:
 | Data | PySynthData | Synthetic test data |
 | Data | PyStreamXL | Large Excel input and output |
 | Data | PyWeatherEnriched | Weather and climate enrichment |
+| Activation | PyReverseETL | Syncing warehouse tables to CRMs, marketing tools and webhooks, with consent re-checked per row |
 
 Privacy decisions sit outside the family, in the privacy tools the family
 calls: PyPrivacyCore classifies fields and holds declarations, PyConsent decides
@@ -137,6 +138,7 @@ them; none keeps its own classifier, consent store or erasure logic.
 | Scheduling and webhooks (in and out) | PyTaskWireCheck | — |
 | OpenTelemetry export of the run | PyTaskWireCheck | Each tool emits its own span when OTel is installed |
 | Cross-system dependency graph (Terraform, Kubernetes, Airflow, OTLP, OpenLineage) | PyBlastRadius | — |
+| The family's outputs joined into that graph (dbt manifest, PyAirflowTester's task-to-model wiring, PyDependencyCheck's `used_by`, CodeAtlas components, PyAPICheck's inventory, PyPerfGuard's benchmark resources), one node per PAIF id | PyBlastRadius | Each tool owns what its file says; PyBlastRadius only maps it |
 | OpenLineage ingestion | PyBlastRadius | — |
 | Failure-cascade simulation, criticality scoring | PyBlastRadius | — |
 | Python dependency provenance (`why`, `trace`), unused packages, licences, health | PyDependencyCheck | — |
@@ -147,6 +149,8 @@ them; none keeps its own classifier, consent store or erasure logic.
 | An Excel file's columns, types and rows checked before it is loaded | PyStreamXL | StatGuardian checks the table after the load |
 | Geocoding, historical weather, climate features | PyWeatherEnriched | — |
 | Rows the enrichment could not fill, and why | PyWeatherEnriched | — |
+| Rows a sync sent, refused, dead-lettered or held back by consent, erasure or restriction | PyReverseETL | — |
+| Consent re-checked per row at export | PyReverseETL (with PyConsent's decisions) | StatGuardian measures consent coverage in the table |
 
 ## How each tool hands over its findings
 
@@ -171,9 +175,10 @@ other's findings.
 | PySynthData | `generate --paif PATH` | `SYNTH.*` | data_quality, privacy | `synthetic.world:<schema>` | `synthetic.dataset:<entity>`, `part_of` the world |
 | PyStreamXL | `check FILE` | `STREAMXL.*` | data_quality, schema_evolution, security, execution | `excel:<path>` | `excel.sheet:<file>!<sheet>`; `--dataset` adds `same_as dataset:` |
 | PyWeatherEnriched | `enrich --paif PATH` | `WEATHER.*` | data_quality, freshness, execution | `weather:<path>` | `--dataset` makes the resource `dataset:<name>` |
+| PyReverseETL | `execute --paif PATH` | `REVERSE_ETL.*` | execution, data_quality, privacy, consent, schema_evolution | `reverse_etl.activation:<id>` | `upstream dataset:<source table>`, `downstream reverse_etl.destination:<type>` |
 | PyTaskWireCheck | `assure run`, `assure collect` | `TASKWIRE.*` | execution, data_quality, consent, freshness | — | merges everything |
 
-All fifteen tools write PAIF. A tool or command that does not (an older
+All sixteen tools write PAIF. A tool or command that does not (an older
 version, a tool outside the family) can still run as an `assure run` task,
 where a failing exit code becomes a `TASKWIRE.TASK.NOT_SUCCEEDED` finding.
 Every tool uses the same exit codes: 0 ok, 1 a finding at `--fail-on` or worse
@@ -201,7 +206,7 @@ correlations, because it reports on every node it knows.
 
 ## Overlaps found, and how each is resolved
 
-These were found by reading the code of all fifteen repos, not their READMEs.
+These were found by reading the code of the repos, not their READMEs (PyReverseETL's export path was read when it joined).
 
 | Overlap | Where | Resolution |
 |---|---|---|
@@ -217,6 +222,8 @@ These were found by reading the code of all fifteen repos, not their READMEs.
 | Cost | PyDBTGuard, PyBeamGuard, PyPerfGuard | Forecasts for their own engine (PyDBTGuard, PyBeamGuard) versus measurements (PyPerfGuard). |
 | dbt `manifest.json` parsing | PyDBTGuard, PyBlastRadius | Both read it: PyDBTGuard to analyse dbt, PyBlastRadius to add dbt nodes to its graph. Reading the same file is not the same capability. |
 | Airflow DAG parsing | PyAirflowTester, PyBlastRadius | Same as above: checks versus graph discovery. |
+| Consent | StatGuardian, PyReverseETL | StatGuardian reports how many rows in a table have usable consent; PyReverseETL drops the rows that do not, at export. Measuring and enforcing are different jobs. |
+| Validation before a sync | StatGuardian, PyReverseETL | StatGuardian owns the checks; PyReverseETL only calls it (`--statguardian-url`, `--validation-report`) and reports a block as `REVERSE_ETL.ACTIVATION.BLOCKED`. |
 
 ## How the boundary is kept
 
@@ -229,7 +236,7 @@ These were found by reading the code of all fifteen repos, not their READMEs.
   check that a tool stays within its list is planned, not built.
 - **Rule id prefixes are unique**: `AIRFLOW.`, `DBT.`, `BEAM.`, `ATLAS.`, `API.`,
   `SG.`, `PERF.`, `TASKWIRE.`, `BLAST.`, `DEPCHECK.`, `MESH.`, `NETINTEL.`,
-  `SYNTH.`, `STREAMXL.`, `WEATHER.`.
+  `SYNTH.`, `STREAMXL.`, `WEATHER.`, `REVERSE_ETL.`.
 - **Deprecated duplicates keep working** for existing users and print a notice
   that names the owner, so nobody loses a command, but the family has one answer
   per question.
