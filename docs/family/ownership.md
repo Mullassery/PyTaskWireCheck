@@ -146,6 +146,49 @@ them; none keeps its own classifier, consent store or erasure logic.
 | Excel streaming read/write | PyStreamXL | — |
 | Geocoding, historical weather, climate features | PyWeatherEnriched | — |
 
+## How each tool hands over its findings
+
+Every tool below writes PAIF itself and, when `PAIF_OUTPUT_DIR` is set, drops
+a copy in the inbox. The scope key is what a newer report from the same tool
+and command replaces, so two commands, or two projects, never overwrite each
+other's findings.
+
+| Tool | Command | Rules | Categories | Scope key | Links to other tools through |
+|---|---|---|---|---|---|
+| StatGuardian | `validate --format paif` (also `scd2`, `consent`, `unify`, `privacy`) | `SG.*` | data_quality, data_drift, freshness, late_data, scd_integrity, schema_evolution, privacy, consent, dsr | partition, else `dataset:<name>` | `dataset:` ids |
+| PyDBTGuard | `check --format paif` | `DBT.*` | test_reliability, test_coverage, data_quality, schema_evolution, freshness, late_data, scd_integrity, idempotency, privacy, consent, retention, cost, execution | `dbt.project:<path>` | `same_as dataset:`, `downstream`, `exposure` |
+| PyAirflowTester | `scan --format paif` | `AIRFLOW.*` | orchestration, idempotency, performance, configuration, security, privacy, retention | `airflow.dags:<folder>` | `airflow.dag:` ids |
+| PyAPICheck | `discover`, `diff`, `report`, `lint`, `active` with `--paif` | `API.*` | security, privacy, schema_evolution, configuration, execution | the input specs | `part_of api:<title>` |
+| CodeAtlas | `diff --format paif`, `full --paif` | `ATLAS.*` | deployment_risk | source tree hash | `part_of file:<path>` |
+| PyPerfGuard | `check --paif PATH` | `PERF.*` | performance, execution | the commit | `part_of` the resource in the benchmark's `resource =` |
+| PyBlastRadius | `assess --findings DIR` | `BLAST.*` | blast_radius | — | reads every other tool's PAIF |
+| PyTaskWireCheck | `assure run`, `assure collect` | `TASKWIRE.*` | execution, data_quality, consent, freshness | — | merges everything |
+
+The other seven tools (PyBeamGuard, PyDependencyCheck, PyDeepMesh,
+PyNetworkIntel, PySynthData, PyStreamXL, PyWeatherEnriched) do not write PAIF
+yet; until they do, run them as `assure run` tasks, where a failing exit code
+still becomes a `TASKWIRE.TASK.NOT_SUCCEEDED` finding.
+
+### The inbox
+
+`pytaskwirecheck assure collect --inbox DIR` keeps the newest report per
+tool, command and scope key. Older ones are counted as superseded. A report older than
+`--max-age` is merged and flagged `TASKWIRE.INBOX.STALE`; a tool named with
+`--expect` that never reported is `TASKWIRE.INBOX.MISSING`; an unreadable
+file is `TASKWIRE.PAIF.INVALID` and everything else still merges.
+
+### Fix-first order
+
+PyBlastRadius reads the inbox (`pyblastradius assess --findings DIR`) and
+writes one `BLAST.IMPACT` per graph node that other tools reported on: how far
+a failure there reaches, its criticality, and which nodes it is the only input
+of. The merged report then ranks every finding by severity, then by that
+impact. A finding takes the impact of its own resource, a `same_as` name, or
+the resource it is `part_of`, so a PyPerfGuard benchmark that measures a DAG
+ranks with that DAG. Severity is never changed: impact only orders findings of
+equal severity. PyBlastRadius does not count as a second tool in
+correlations, because it reports on every node it knows.
+
 ## Overlaps found, and how each is resolved
 
 These were found by reading the code of all fifteen repos, not their READMEs.
@@ -166,9 +209,13 @@ These were found by reading the code of all fifteen repos, not their READMEs.
 
 ## How the boundary is kept
 
-- **PAIF categories per tool.** Each tool emits only the categories it owns. The
-  conformance tests in each repo check this, and PyTaskWireCheck reports a tool
-  that emits a category it does not own.
+- **Categories say what kind of concern, not who owns it.** Several tools
+  share a category on purpose when they look from different angles:
+  PyDBTGuard flags `late_data` when a microbatch model has no lookback
+  (declared), StatGuardian when rows actually arrive late (measured). What one
+  tool alone owns is its rule prefix and the capability in the map above. The
+  categories each tool emits are listed in the hand-over table; an automatic
+  check that a tool stays within its list is planned, not built.
 - **Rule id prefixes are unique**: `AIRFLOW.`, `DBT.`, `BEAM.`, `ATLAS.`, `API.`,
   `SG.`, `PERF.`, `TASKWIRE.`, `BLAST.`, `DEPCHECK.`, `MESH.`, `NETINTEL.`,
   `SYNTH.`, `STREAMXL.`, `WEATHER.`.
