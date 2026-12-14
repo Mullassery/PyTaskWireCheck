@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.4.0] - 2026-12-14
+
+### Added
+- PAIF 1.0 (`schemas/paif-1.0.schema.json`) and `pytaskwirecheck assure`: `run` runs the family's
+  tools as tasks, `collect` merges their PAIF reports and the findings inbox (`--inbox`,
+  `--max-age`, `--expect`), then gates, dedupes and writes JSON, SARIF and HTML.
+- Findings are ranked fix-first: severity, then PyBlastRadius's impact on their resource; each
+  row says why. Severity is never changed.
+- `docs/family/ownership.md`: the sixteen tools, the pipeline phase each covers, who owns each
+  capability, how each hands over findings, and the overlaps found and how each is resolved.
+
+### Fixed
+- The inbox kept one report per tool and scope, so one command's report replaced another's
+  (PyAPICheck's `diff` hid its `discover` findings). Reports are now kept per tool, command and
+  scope.
+
 ## [0.3.1] - 2026-12-10
 
 ### Fixed
