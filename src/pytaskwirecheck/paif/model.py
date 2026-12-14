@@ -268,6 +268,9 @@ class Provenance:
     inputs: Tuple[InputRef, ...] = ()
     config_sha256: Optional[str] = None
     run_id: Optional[str] = None
+    # Which family tools are installed and what they last reported
+    # (``pytaskwirecheck._family.provenance_block``).
+    family: Optional[Mapping[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {
@@ -278,6 +281,8 @@ class Provenance:
             out["config_sha256"] = self.config_sha256
         if self.run_id:
             out["run_id"] = self.run_id
+        if self.family is not None:
+            out["family"] = dict(self.family)
         return out
 
 
@@ -709,11 +714,15 @@ def _provenance(obj: Any, where: str) -> Optional[Provenance]:
         raise PaifError(
             "%s.config_sha256: expected 64 lowercase hex characters" % where
         )
+    family = obj.get("family")
+    if family is not None and not isinstance(family, dict):
+        raise PaifError("%s.family: expected an object" % where)
     return Provenance(
         command=tuple(command),
         inputs=tuple(inputs),
         config_sha256=config,
         run_id=_opt_str(obj.get("run_id"), where + ".run_id"),
+        family=family,
     )
 
 

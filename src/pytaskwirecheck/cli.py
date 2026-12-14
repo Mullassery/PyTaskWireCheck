@@ -256,6 +256,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_assure(sub)
 
+    # family: which sibling tools are here and what they last reported
+    from pytaskwirecheck import _family
+
+    p_family = sub.add_parser("family", help=_family.HELP)
+    _family.configure_parser(p_family)
+    p_family.set_defaults(
+        func=lambda args: _family.run_args(args, "PyTaskWireCheck", __version__)
+    )
+
     return parser
 
 

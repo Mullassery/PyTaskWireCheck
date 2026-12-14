@@ -204,6 +204,35 @@ ranks with that DAG. Severity is never changed: impact only orders findings of
 equal severity. PyBlastRadius does not count as a second tool in
 correlations, because it reports on every node it knows.
 
+### How the tools find each other
+
+Every tool answers `<tool> family` (for example `statguardian family`,
+`pyperfguard family --json`). From what is on the machine it shows which
+family tools are installed, their versions and what each covers; which
+pipeline phases none of them covers, and which tool would; and each tool's
+newest report in the inbox, with its age, command and findings by severity.
+The same view, without running anything, goes into every PAIF report as
+`provenance.family`; `PAIF_FAMILY=0` leaves it out. `--json` prints the
+`family-report/1` document; the command exits 2 only when `--inbox` names a
+directory that does not exist.
+
+How a tool counts as installed: its distribution is installed in the same
+Python environment, or its command is on `PATH` and runs. With probing on
+(the default for the command, never for the PAIF block), a command found
+only on `PATH` is run with `--version`; one that cannot run (a stale install
+whose interpreter is gone) is listed as broken with the reason and does not
+cover anything. PyPerfGuard is a compiled binary and looks on `PATH` and next
+to its own binary instead of in package metadata.
+
+The tool list is data: `family/registry.json` here, shipped in each tool's
+package as `_family.json`. The code that reads it is `family/_family.py`,
+shipped as `_family.py` in every Python tool except PyDeepMesh, whose
+repository rules forbid copying another repository's code: it has its own
+reader for the same file and the same output format. PyPerfGuard compiles the
+file in. `python family/sync.py` copies the list and the module into every
+checkout; `python family/sync.py --check` fails when any copy differs. To add
+a tool, add it to `registry.json` and to `TARGETS` in `sync.py`, then sync.
+
 ## Overlaps found, and how each is resolved
 
 These were found by reading the code of the repos, not their READMEs (PyReverseETL's export path was read when it joined).

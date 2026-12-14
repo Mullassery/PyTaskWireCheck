@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [0.4.0] - 2026-12-14
 
 ### Added
+- `pytaskwirecheck family [--json] [--inbox DIR] [--no-probe]`: which tools of the Data Pipeline
+  Reliability & Quality family are installed (versions, what each covers, and any found on
+  `PATH` that cannot run), which pipeline phases none of them covers, and each tool's newest
+  report in the findings inbox. Every PAIF report carries the same view under
+  `provenance.family` (`PAIF_FAMILY=0` leaves it out).
+- The family's tool list (`family/registry.json`) and the shared module that reads it
+  (`family/_family.py`); `python family/sync.py [--check]` copies both into every tool's
+  checkout. `assure` reports carry `provenance.family`, and reading a PAIF document keeps
+  another tool's `provenance.family` instead of dropping it.
 - PAIF 1.0 (`schemas/paif-1.0.schema.json`) and `pytaskwirecheck assure`: `run` runs the family's
   tools as tasks, `collect` merges their PAIF reports and the findings inbox (`--inbox`,
   `--max-age`, `--expect`), then gates, dedupes and writes JSON, SARIF and HTML.

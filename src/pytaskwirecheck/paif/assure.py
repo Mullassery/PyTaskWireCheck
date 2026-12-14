@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-from pytaskwirecheck import __version__
+from pytaskwirecheck import __version__, _family
 from pytaskwirecheck.config.schema import WorkflowConfig
 from pytaskwirecheck.engine.scheduler import RunResult
 from pytaskwirecheck.paif.model import (
@@ -213,6 +213,7 @@ def collect(
                 inputs=(InputRef(config_path.name, _sha256(config_path)),),
                 config_sha256=_sha256(config_path),
                 run_id=run.run_id if run is not None else None,
+                family=_family.provenance_block(TOOL),
             ),
             source="pytaskwirecheck",
         )

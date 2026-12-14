@@ -551,7 +551,10 @@ def _read_report(path: Path) -> Dict[str, Any]:
 
 def cmd_baseline(args: argparse.Namespace) -> int:
     from pytaskwirecheck.paif.model import parse_finding
-    from pytaskwirecheck.paif.report import baseline_from_findings, load_document  # noqa: F401
+    from pytaskwirecheck.paif.report import (  # noqa: F401
+        baseline_from_findings,
+        load_document,
+    )
 
     path = _report_path(args, args.report)
     report = _read_report(path)

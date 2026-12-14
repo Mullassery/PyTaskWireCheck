@@ -72,7 +72,7 @@ where = ["src"]
 include = ["pytaskwirecheck*"]
 
 [tool.setuptools.package-data]
-pytaskwirecheck = ["py.typed"]
+pytaskwirecheck = ["py.typed", "_family.json"]
 
 [tool.ruff]
 line-length = 88
