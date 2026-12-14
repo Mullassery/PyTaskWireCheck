@@ -144,7 +144,9 @@ them; none keeps its own classifier, consent store or erasure logic.
 | Network hosts, services and their CVEs | PyNetworkIntel | — |
 | Synthetic data generation and its fidelity score | PySynthData | — |
 | Excel streaming read/write | PyStreamXL | — |
+| An Excel file's columns, types and rows checked before it is loaded | PyStreamXL | StatGuardian checks the table after the load |
 | Geocoding, historical weather, climate features | PyWeatherEnriched | — |
+| Rows the enrichment could not fill, and why | PyWeatherEnriched | — |
 
 ## How each tool hands over its findings
 
@@ -162,12 +164,20 @@ other's findings.
 | CodeAtlas | `diff --format paif`, `full --paif` | `ATLAS.*` | deployment_risk | source tree hash | `part_of file:<path>` |
 | PyPerfGuard | `check --paif PATH` | `PERF.*` | performance, execution | the commit | `part_of` the resource in the benchmark's `resource =` |
 | PyBlastRadius | `assess --findings DIR` | `BLAST.*` | blast_radius | — | reads every other tool's PAIF |
+| PyBeamGuard | `analyze --paif` | `BEAM.*` | performance, cost, execution, configuration, security, idempotency, late_data | `beam.pipelines:<path>` | `upstream`/`downstream` to the BigQuery, Pub/Sub, Kafka or file ids its reads and writes name; `--resource` adds `same_as` |
+| PyDependencyCheck | `check --format paif` | `DEPCHECK.*` | supply_chain | `python.project:<path>` | `pypi.package:` ids, `part_of python.project:`, `downstream` to the `airflow.dag:` ids and files that import the package, and to `--used-by` ids |
+| PyDeepMesh | `audit --format paif`, `report --format paif` | `MESH.*` | supply_chain | `deps:<root>` | `pypi.package:` (and npm, cargo) ids shared with PyDependencyCheck, `part_of` the project |
+| PyNetworkIntel | `scan --output paif`, `analyze --output paif` | `NETINTEL.*` | security, performance | `network:<target>` | `host:<ip>` ids; `--same-as HOST=ID` names the host as other tools know it |
+| PySynthData | `generate --paif PATH` | `SYNTH.*` | data_quality, privacy | `synthetic.world:<schema>` | `synthetic.dataset:<entity>`, `part_of` the world |
+| PyStreamXL | `check FILE` | `STREAMXL.*` | data_quality, schema_evolution, security, execution | `excel:<path>` | `excel.sheet:<file>!<sheet>`; `--dataset` adds `same_as dataset:` |
+| PyWeatherEnriched | `enrich --paif PATH` | `WEATHER.*` | data_quality, freshness, execution | `weather:<path>` | `--dataset` makes the resource `dataset:<name>` |
 | PyTaskWireCheck | `assure run`, `assure collect` | `TASKWIRE.*` | execution, data_quality, consent, freshness | — | merges everything |
 
-The other seven tools (PyBeamGuard, PyDependencyCheck, PyDeepMesh,
-PyNetworkIntel, PySynthData, PyStreamXL, PyWeatherEnriched) do not write PAIF
-yet; until they do, run them as `assure run` tasks, where a failing exit code
-still becomes a `TASKWIRE.TASK.NOT_SUCCEEDED` finding.
+All fifteen tools write PAIF. A tool or command that does not (an older
+version, a tool outside the family) can still run as an `assure run` task,
+where a failing exit code becomes a `TASKWIRE.TASK.NOT_SUCCEEDED` finding.
+Every tool uses the same exit codes: 0 ok, 1 a finding at `--fail-on` or worse
+(default `high`), 2 bad input or usage.
 
 ### The inbox
 
@@ -199,10 +209,11 @@ These were found by reading the code of all fifteen repos, not their READMEs.
 | Unified dependency graph, blast-radius engine, graph drift, risk/health/failure prediction | PyAirflowTester `dependency_intelligence/` and PyBlastRadius | PyBlastRadius owns the cross-system graph. PyAirflowTester deprecates `dependency_intelligence` and stops emitting those results as PAIF. |
 | OpenLineage run-event ingestion | PyAirflowTester `openlineage.py` and PyBlastRadius `openlineage.py` | PyBlastRadius owns it. PyAirflowTester deprecates its copy. |
 | Blast radius in dbt | PyDBTGuard and PyBlastRadius | Different questions. PyDBTGuard lists dbt downstream nodes as PAIF relations and does not score them; PyBlastRadius owns scoring and cascade simulation. |
-| "Blast radius" in API security graphs | PyAPICheck and PyBlastRadius | Different questions: PyAPICheck answers what a credential can *reach* (security), PyBlastRadius what *fails* when a node fails. PyAPICheck reports it under the name *access reach* in PAIF to avoid the clash. |
-| OSV vulnerability scanning and SBOMs | PyDependencyCheck and PyDeepMesh | PyDeepMesh owns them for every ecosystem, Python included. PyDependencyCheck keeps its commands for compatibility, marks them deprecated, and does not emit vulnerability findings as PAIF. |
+| "Blast radius" in API security graphs | PyAPICheck and PyBlastRadius | Different questions: PyAPICheck answers what a credential can *reach* (security), PyBlastRadius what *fails* when a node fails. PyAPICheck's security-graph results are not part of its PAIF output, so the two never meet in the merged report; if they are added, they should be named *access reach*. |
+| OSV vulnerability scanning and SBOMs | PyDependencyCheck and PyDeepMesh | PyDeepMesh owns them for every ecosystem, Python included. PyDependencyCheck keeps `export` and `vex` for compatibility; they print a deprecation notice, and its `check` emits no vulnerability findings. Both use `pypi.package:<name>` ids, so a package that is vulnerable (PyDeepMesh) and unused (PyDependencyCheck) is one resource in the merged report. |
 | Drift | StatGuardian (data), PyDBTGuard (manifest), PyAPICheck (spec), PyAirflowTester (graph) | Only StatGuardian uses the PAIF category `data_drift`. Manifest and spec drift use `schema_evolution`. Graph drift moves to PyBlastRadius with the graph. |
-| Freshness | StatGuardian, PyDBTGuard, PyTaskWireCheck | Measured, declared and scored are three different jobs; see the map. |
+| Freshness | StatGuardian, PyDBTGuard, PyTaskWireCheck, PyWeatherEnriched | Measured, declared and scored are three different jobs; see the map. PyWeatherEnriched's `freshness` findings are about its source (rows newer than the weather archive), not the dataset's SLA. |
+| Column types and nulls | StatGuardian, PyStreamXL | PyStreamXL checks an Excel file before it is loaded; StatGuardian checks the data in the table. Same check kinds, different input. |
 | Cost | PyDBTGuard, PyBeamGuard, PyPerfGuard | Forecasts for their own engine (PyDBTGuard, PyBeamGuard) versus measurements (PyPerfGuard). |
 | dbt `manifest.json` parsing | PyDBTGuard, PyBlastRadius | Both read it: PyDBTGuard to analyse dbt, PyBlastRadius to add dbt nodes to its graph. Reading the same file is not the same capability. |
 | Airflow DAG parsing | PyAirflowTester, PyBlastRadius | Same as above: checks versus graph discovery. |
