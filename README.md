@@ -9,11 +9,20 @@ order, runs independent work in parallel, retries the flaky parts, skips work
 that hasn't changed, and tells you exactly why — without a server, a daemon,
 or a single byte leaving your machine.
 
-[![CI](../PyTaskWireCheck/actions/workflows/ci.yml/badge.svg)](../PyTaskWireCheck/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/PyTaskWireCheck.svg)](https://pypi.org/project/PyTaskWireCheck/)
-[![Python versions](https://img.shields.io/pypi/pyversions/PyTaskWireCheck.svg)](https://pypi.org/project/PyTaskWireCheck/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Typed](https://img.shields.io/badge/typing-py.typed-blue.svg)](src/pytaskwirecheck/py.typed)
+<!-- badges:start -->
+[![PyPI Version](https://img.shields.io/pypi/v/PyTaskWireCheck?logo=pypi&logoColor=white)](https://pypi.org/project/PyTaskWireCheck/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/PyTaskWireCheck?label=downloads%2Fmonth&logo=pypi&logoColor=white)](https://pypistats.org/packages/pytaskwirecheck)
+[![Python Versions](https://img.shields.io/pypi/pyversions/PyTaskWireCheck?logo=python&logoColor=white)](https://pypi.org/project/PyTaskWireCheck/)
+[![License](https://img.shields.io/github/license/Mullassery/PyTaskWireCheck)](https://github.com/Mullassery/PyTaskWireCheck/blob/main/LICENSE)
+
+[![CI](https://github.com/Mullassery/PyTaskWireCheck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mullassery/PyTaskWireCheck/actions/workflows/ci.yml)
+[![Typed](https://img.shields.io/badge/typing-py.typed-blue.svg)](https://github.com/Mullassery/PyTaskWireCheck/blob/main/src/pytaskwirecheck/py.typed)
+
+[![GitHub Stars](https://img.shields.io/github/stars/Mullassery/PyTaskWireCheck?style=social)](https://github.com/Mullassery/PyTaskWireCheck/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/Mullassery/PyTaskWireCheck?style=social)](https://github.com/Mullassery/PyTaskWireCheck/forks)
+[![Last Commit](https://img.shields.io/github/last-commit/Mullassery/PyTaskWireCheck)](https://github.com/Mullassery/PyTaskWireCheck/commits/main)
+[![Open Issues](https://img.shields.io/github/issues/Mullassery/PyTaskWireCheck)](https://github.com/Mullassery/PyTaskWireCheck/issues)
+<!-- badges:end -->
 
 </div>
 
