@@ -569,7 +569,7 @@ def _score_freshness(
     trace = next(
         (d.trace for d in docs if d.tool == "PyTaskWireCheck" and d.trace), None
     )
-    latest: Dict[str, Tuple[Any, Any, Optional[int], List[str]]] = {}
+    latest: Dict[str, Tuple[_dt.datetime, _dt.datetime, Optional[int], List[str]]] = {}
     for d in docs:
         for fr in d.freshness:
             last = parse_time(fr.last_updated)
@@ -578,6 +578,11 @@ def _score_freshness(
                 or parse_time(d.generated_at)
                 or parse_time(stamp)
             )
+            if last is None or observed is None:
+                raise PaifError(
+                    "%s: freshness times must be ISO-8601 (from %s)"
+                    % (fr.resource, d.tool)
+                )
             prev = latest.get(fr.resource)
             tools = (prev[3] if prev else []) + [d.tool]
             if prev is None or last > prev[0]:
