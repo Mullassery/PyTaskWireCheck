@@ -315,6 +315,19 @@ scheduler → runner → cache → CLI → TUI → history → notifications. Se
 breakdown. It is pre-1.0, so the configuration schema is versioned (`version = 1`)
 and unsupported versions are rejected rather than guessed at.
 
+## What is tested
+
+**Well**: automated tests run the real code, including failures, against the real database or service it needs. **Partly**: only some paths are tested, or a local stand-in replaces the outside service. **No**: no automated test runs it. Try anything not marked **Well** with your own setup before you rely on it.
+
+| Area | Tested | How | Not tested |
+|---|---|---|---|
+| Order of tasks, retries, time limits, stopping | **Well** | Python tests with real processes | Windows |
+| Cache, history | **Well** | Python tests, including damaged entries | A cache shared by many machines |
+| Checks and reports (PAIF, SARIF) | **Well** | Python tests | No known gap |
+| Webhooks and live screen | **Partly** | Stand-ins | The real services |
+
+Last checked: 2026-12-23.
+
 ## Watch mode
 
 Rerun affected tasks when files change:
