@@ -43,7 +43,7 @@ flowchart LR
   Tools -- "run as tasks\n(assure run)" --> TW
   INBOX -- "assure collect" --> TW[PyTaskWireCheck]
   TW --> R[One report: JSON, SARIF, HTML]
-  TW --> G{Gate: exit 0 / 1}
+  TW --> G{Gate: exit 0 / 1 / 2}
   TW --> O[OpenTelemetry trace]
   TW --> W[Webhooks, history, schedules]
 ```
@@ -182,7 +182,8 @@ All sixteen tools write PAIF. A tool or command that does not (an older
 version, a tool outside the family) can still run as an `assure run` task,
 where a failing exit code becomes a `TASKWIRE.TASK.NOT_SUCCEEDED` finding.
 Every tool uses the same exit codes: 0 ok, 1 a finding at `--fail-on` or worse
-(default `high`), 2 bad input or usage.
+(default `high`), 2 bad input or usage. In the gate tools, 2 also covers any run that
+could not finish its check.
 
 ### The inbox
 

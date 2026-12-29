@@ -4,7 +4,9 @@ Exit codes follow the family convention:
 
 * ``0``: the gate passed (no unsuppressed finding at or above ``--fail-on``)
 * ``1``: the gate failed
-* ``2``: usage, configuration or invalid-PAIF error
+* ``2``: no verdict: a usage or configuration error, or an expected report that
+  is missing or cannot be read. This wins over ``1``, and ``--fail-on never``
+  does not turn it off (accept a known gap with a baseline instead)
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from pytaskwirecheck.paif.model import SEVERITIES, PaifError
 EXIT_OK = 0
 EXIT_GATE = 1
 EXIT_USAGE = 2
+EXIT_INTERRUPTED = 130
 
 _INTERVAL_RE = re.compile(r"^(\d+)([smhd])$")
 _UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -212,6 +215,12 @@ def _workflow(args: argparse.Namespace) -> Any:
     return Workflow.from_file(args.config, root=args.root)
 
 
+def _verdict(passed: bool, incomplete: int) -> int:
+    if incomplete:
+        return EXIT_USAGE
+    return EXIT_OK if passed else EXIT_GATE
+
+
 def _fail_on(args: argparse.Namespace) -> Any:
     if args.fail_on is None:
         return "__config__"
@@ -233,7 +242,11 @@ def _print_summary(
     print(
         "assure %s: %d finding(s) [%s], %d suppressed, %d new, %d resolved, %d not evaluated"
         % (
-            "passed" if gate.get("passed", True) else "FAILED",
+            "INCOMPLETE (%d report(s) missing or unreadable)" % gate["incomplete"]
+            if gate.get("incomplete")
+            else "passed"
+            if gate.get("passed", True)
+            else "FAILED",
             s["total"],
             ", ".join("%s=%d" % (k, v) for k, v in s["by_severity"].items() if v),
             s["suppressed"],
@@ -329,14 +342,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(json.dumps(result.report, indent=2, sort_keys=True))
         else:
             _print_summary(result.report, result.outputs, result.warnings)
-        code = EXIT_OK if result.passed else EXIT_GATE
+        code = _verdict(result.passed, result.incomplete)
         if interval is None or (args.max_runs and count >= args.max_runs):
             return code
         sys.stdout.flush()
         try:
             time.sleep(interval)
         except KeyboardInterrupt:
-            return code
+            return EXIT_INTERRUPTED
 
 
 def _load_all(paths: Sequence[str]) -> Tuple[list, List[Tuple[str, str]]]:
@@ -413,7 +426,7 @@ def _unreadable_document(
 
 
 def cmd_collect(args: argparse.Namespace) -> int:
-    from pytaskwirecheck.paif.assure import write_format
+    from pytaskwirecheck.paif.assure import count_gaps, write_format
     from pytaskwirecheck.paif.redact import redact_report
     from pytaskwirecheck.paif.report import (
         build_report,
@@ -469,6 +482,14 @@ def cmd_collect(args: argparse.Namespace) -> int:
             )
         inbox_entries = inbox.entries
         extra_findings = inbox.findings
+    if not docs and not unreadable and not extra_findings:
+        print(
+            "error: no PAIF reports (*.paif.json) in %s, so there is nothing to "
+            "gate on. Run the tools with PAIF_OUTPUT_DIR set to that directory."
+            % ", ".join(args.inbox),
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
     if unreadable or extra_findings:
         docs.append(_unreadable_document(unreadable, trace, extra_findings))
     report = build_report(
@@ -485,11 +506,15 @@ def cmd_collect(args: argparse.Namespace) -> int:
     fail_on_arg = args.fail_on or "high"
     fail_on = None if fail_on_arg == "never" else fail_on_arg
     passed, failing = gate(report, fail_on)
+    incomplete = count_gaps(report)
+    passed = passed and not incomplete
     report["gate"] = {
         "fail_on": fail_on or "never",
         "passed": passed,
         "failing": failing,
     }
+    if incomplete:
+        report["gate"]["incomplete"] = incomplete
     outputs: Dict[str, str] = {}
     if args.formats or args.out_dir:
         out = Path(args.out_dir or ".")
@@ -500,7 +525,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         _print_summary(report, outputs, [])
-    return EXIT_OK if passed else EXIT_GATE
+    return _verdict(passed, incomplete)
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -689,6 +714,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         )
         return {
             "passed": result.passed,
+            "incomplete": result.incomplete,
             "failing": result.failing,
             "trace_id": result.trace_id,
             "summary": result.report["summary"],

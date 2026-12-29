@@ -68,8 +68,8 @@ Current status on Python 3.9:
 
 ## Behavior guarantees
 
-- Exit codes are stable: `0` success, `1` task failure, `2` usage/config,
-  `3` graph, `130` interrupted.
+- Exit codes are stable: `0` pass, `1` task failure or finding at
+  the threshold, `2` no verdict (usage, config, graph, broken input), `130` interrupted.
 - `fail_fast` cancels in-flight work; otherwise unrelated branches finish and
   only transitive dependents are `BLOCKED`.
 - Failed, timed-out, and cancelled tasks are never cached.
