@@ -321,7 +321,7 @@ Read the full design in [docs/architecture.md](docs/architecture.md).
 
 ## Status
 
-PyTaskWireCheck is **0.3.0** — a complete, tested horizontal slice: config → graph →
+PyTaskWireCheck is **0.4.0** (PyPI has 0.3.0) — a complete, tested horizontal slice: config → graph →
 scheduler → runner → cache → CLI → TUI → history → notifications. See
 [docs/implementation-status.md](docs/implementation-status.md) for the verified
 breakdown. It is pre-1.0, so the configuration schema is versioned (`version = 1`)
