@@ -43,10 +43,13 @@ from pytaskwirecheck.processes.signals import install_cancel_handlers
 from pytaskwirecheck.tui.app import LiveDashboard
 from pytaskwirecheck.tui.renderer import PlainReporter
 
+# The CI exit-code contract shared by the family's gate tools (see "CI Exit
+# Codes & Failure Modes" in the README). 0 and 1 are verdicts; 2 means there is
+# no verdict: bad usage, configuration or graph, or a crash.
 EXIT_OK = 0
 EXIT_TASK_FAILURE = 1
 EXIT_USAGE = 2
-EXIT_GRAPH = 3
+EXIT_GRAPH = EXIT_USAGE  # was 3 up to 0.4.0
 EXIT_INTERRUPTED = 130
 
 _STARTER_CONFIG = """\
@@ -527,7 +530,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         if log_path is not None and not args.quiet:
             print("Logs: %s" % log_path.parent)
 
-    if result.cancelled and not result.succeeded:
+    # fail_fast cancels the rest of the run too, but that is a failed task (1),
+    # not an interruption.
+    fail_fast_stop = cancel_token.reason.startswith("fail-fast")
+    if result.cancelled and not result.succeeded and not fail_fast_stop:
         return EXIT_INTERRUPTED
     return EXIT_OK if result.succeeded else EXIT_TASK_FAILURE
 
@@ -825,11 +831,11 @@ def _send_notifications(config: WorkflowConfig, result: RunResult) -> None:
 
 
 def cmd_history(args: argparse.Namespace) -> int:
-    try:
-        config = _load(args)
+    if args.config or find_config(Path.cwd()) is not None:
+        config = _load(args)  # a broken configuration is an error, not "no history"
         root = config.project.root
         max_runs = config.history.max_runs
-    except ConfigError:
+    else:
         root = Path.cwd()
         max_runs = 500
     store = HistoryStore(root, max_runs=max_runs)
@@ -874,8 +880,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except PaifError as exc:
         _err(sys.stderr, str(exc))
         return EXIT_USAGE
-    except BrokenPipeError:  # pragma: no cover
-        return EXIT_OK
+    except KeyboardInterrupt:
+        _err(sys.stderr, "interrupted")
+        return EXIT_INTERRUPTED
+    except BrokenPipeError:
+        # The reader went away before the verdict was known. Point stdout at
+        # devnull so Python does not fail again when it flushes at exit.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
+        return EXIT_USAGE
+    except Exception as exc:
+        # Uncaught, Python would exit 1, which means "a task or gate failed".
+        _err(sys.stderr, "unexpected %s: %s" % (type(exc).__name__, exc))
+        return EXIT_USAGE
 
 
 if __name__ == "__main__":  # pragma: no cover

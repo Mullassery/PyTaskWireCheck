@@ -4,7 +4,7 @@
 
 `pytaskwirecheck run` with no arguments runs every task. With task names, it runs those
 tasks **plus their transitive dependencies** (`resolve_targets`). Requesting an
-unknown task is a graph error (exit code `3`).
+unknown task is a graph error (exit code `2`).
 
 ## Scheduling
 
@@ -83,8 +83,9 @@ truncated with a marker rather than crashing the run.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | success |
-| `1` | one or more tasks failed |
-| `2` | usage or configuration error |
-| `3` | graph error |
-| `130` | interrupted |
+| `0` | pass: everything ran and nothing reached the threshold |
+| `1` | a task failed, or a finding reached the threshold |
+| `2` | no verdict: usage, configuration or graph error, missing or broken input, or crash |
+| `130` | interrupted (`Ctrl-C`) |
+
+`2` wins over `1`. See [CI Exit Codes & Failure Modes](../README.md#ci-exit-codes--failure-modes).

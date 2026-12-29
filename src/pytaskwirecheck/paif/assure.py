@@ -57,6 +57,35 @@ from pytaskwirecheck.paif.report import (
 
 TOOL = "PyTaskWireCheck"
 
+# Findings that say evidence is missing. While one is open the gate has no
+# verdict, whatever --fail-on is, unless the baseline accepts it.
+GAP_RULES = frozenset(
+    {
+        "TASKWIRE.PAIF.INVALID",
+        "TASKWIRE.PAIF.MISSING",
+        "TASKWIRE.INBOX.MISSING",
+        "TASKWIRE.TASK.NOT_SUCCEEDED",
+    }
+)
+
+
+def count_gaps(report: Mapping[str, Any]) -> int:
+    """Unsuppressed findings that say a tool's evidence is missing."""
+    return sum(
+        1
+        for f in report["findings"]
+        if f["tool"]["name"] == TOOL
+        and f["rule_id"] in GAP_RULES
+        and not f.get("suppressed")
+        # Exit code 1 is a gate tool's verdict: it ran to the end and found
+        # something. If it wrote no report, PAIF.MISSING says so.
+        and not (
+            f["rule_id"] == "TASKWIRE.TASK.NOT_SUCCEEDED"
+            and (f.get("evidence") or {}).get("status") == "failed"
+            and (f.get("evidence") or {}).get("exit_code") == 1
+        )
+    )
+
 
 @dataclass
 class AssuranceResult:
@@ -67,6 +96,8 @@ class AssuranceResult:
     outputs: Dict[str, str] = field(default_factory=dict)
     run: Optional[RunResult] = None
     warnings: List[str] = field(default_factory=list)
+    # Reports that are missing or unreadable; ``passed`` is False when any are.
+    incomplete: int = 0
 
     @property
     def trace_id(self) -> str:
@@ -336,6 +367,9 @@ def run_assurance(
     wall_start = time.time()
     mono_start = time.monotonic()
     run: Optional[RunResult] = None
+    unknown = [t for t in selected if t not in config.tasks]
+    if unknown:
+        raise PaifError("unknown task: %s" % ", ".join(unknown))
     if execute and selected:
         for task_id in selected:
             for rel in config.tasks[task_id].paif_reports:
@@ -417,15 +451,25 @@ def run_assurance(
             % ", ".join("%s=%d" % kv for kv in sorted(redactions.items()))
         )
     passed, failing = gate(report, gate_on, final_only=final_only)
+    incomplete = count_gaps(report)
+    passed = passed and not incomplete
     report["gate"] = {
         "fail_on": gate_on or "never",
         "final_only": final_only,
         "passed": passed,
         "failing": failing,
     }
+    if incomplete:
+        report["gate"]["incomplete"] = incomplete
 
     result = AssuranceResult(
-        report, passed, failing, gate_on, run=run, warnings=warnings
+        report,
+        passed,
+        failing,
+        gate_on,
+        run=run,
+        warnings=warnings,
+        incomplete=incomplete,
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     for fmt in formats if formats is not None else settings.formats:

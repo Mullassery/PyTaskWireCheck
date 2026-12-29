@@ -30,6 +30,28 @@ or a single byte leaving your machine.
 
 > **Not to be confused with the security tools in this family ([PyDeepMesh](../PyDeepMesh), [PyDependencyCheck](../PyDependencyCheck)):** despite the "Check" in its name, PyTaskWireCheck is a local task orchestrator, not a security scanner.
 
+## CI Exit Codes & Failure Modes
+
+`PyDependencyCheck`, `PyTaskWireCheck`, `CodeAtlas` and `PyBeamGuard` use the same exit codes:
+
+| Code | Meaning | In CI |
+| --- | --- | --- |
+| `0` | **Pass**: the check covered all its inputs and nothing reached the threshold | Continue |
+| `1` | **Policy violation**: the check covered all its inputs and a finding reached the threshold | Fix the finding |
+| `2` | **No verdict**: bad flag or config, missing or unreadable input, parse error, failed lookup, or crash | Fix the run |
+| `130` | Interrupted (`Ctrl-C`) | Run again |
+
+- `2` wins over `1`: if part of the input could not be checked, the result is `2` even when there are findings.
+- Settings that relax the threshold, such as `--fail-on never`, turn off `1`, never `2`.
+- An input you name but that is missing is an error. It is not treated as empty.
+
+In PyTaskWireCheck:
+
+- **`1`**: a task failed in `run`, or `assure` has a finding at its threshold.
+- **`2`**: bad config, a cycle or an unknown task, an empty findings inbox, or a tool in `assure` that failed without leaving a usable report. The report is still written, and the summary says `INCOMPLETE`.
+- **Can still be `0`**: an old report in the inbox is a medium finding (`TASKWIRE.INBOX.STALE`), which passes at the default threshold. Gaps you accepted in the baseline also pass.
+- Graph errors used to exit `3`. They now exit `2`.
+
 ## Which project do I need?
 
 Part of the Mullassery open-source family. These tools have similar names — here is the short version of who does what:
@@ -184,16 +206,6 @@ Set `cache.remote_url` (HTTP/S) to share cache entries across machines/CI; it
 is off by default, best-effort, and never changes a task result. See
 [`docs/caching.md`](docs/caching.md#shared-remote-cache).
 
-### Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| `0` | success |
-| `1` | one or more tasks failed |
-| `2` | usage or configuration error |
-| `3` | graph error (cycle, missing dependency, unknown target) |
-| `130` | interrupted (`Ctrl-C`) |
-
 ## Python API
 
 ```python
@@ -324,9 +336,10 @@ and unsupported versions are rejected rather than guessed at.
 | Order of tasks, retries, time limits, stopping | **Well** | Python tests with real processes | Windows |
 | Cache, history | **Well** | Python tests, including damaged entries | A cache shared by many machines |
 | Checks and reports (PAIF, SARIF) | **Well** | Python tests | No known gap |
+| CI exit codes | **Well** | Tests run the command on missing, broken and unreadable input | Windows |
 | Webhooks and live screen | **Partly** | Stand-ins | The real services |
 
-Last checked: 2026-12-23.
+Last checked: 2026-12-29.
 
 ## Watch mode
 

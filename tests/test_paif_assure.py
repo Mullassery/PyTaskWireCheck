@@ -126,7 +126,9 @@ def test_assure_runs_tools_in_parallel_merges_and_reports_gaps(tmp_path):
             assert f["trace"]["trace_id"] == trace_id
             assert f["scope"]["window"]["start"] == "2026-12-13T00:00:00Z"
     assert report["correlations"][0]["resource"] == "dataset:orders"
-    assert result.passed and report["gate"]["fail_on"] == "critical"
+    # Nothing is critical, but the broken tool's evidence is missing: no pass.
+    assert report["gate"]["fail_on"] == "critical" and report["gate"]["failing"] == 0
+    assert not result.passed and result.incomplete == 2
     for name in ("report.paif.json", "report.sarif", "report.html"):
         assert (root / ".pytaskwirecheck/assurance" / name).is_file()
     assert report["enforcement"]["resources"] == [
@@ -180,7 +182,11 @@ def test_history_across_runs_and_trace_command(tmp_path, capsys):
 def test_cli_gate_exit_codes_and_baseline(tmp_path):
     root = _project(tmp_path, extra='baseline = "paif-baseline.json"')
     cfg = str(root / "pytaskwirecheck.toml")
-    assert main(["--config", cfg, "assure", "run", "--fail-on", "high"]) == 1
+    assert main(["--config", cfg, "assure", "run", "--fail-on", "high"]) == 2
+    tools = ["tool_a", "tool_b"]  # without the broken task the result is complete
+    assert main(["--config", cfg, "assure", "run", *tools, "--fail-on", "high"]) == 1
+    assert main(["--config", cfg, "assure", "run", "--fail-on", "never"]) == 2
+    # A baseline is how a known gap is accepted.
     assert main(["--config", cfg, "assure", "baseline"]) == 0
     assert (root / "paif-baseline.json").is_file()
     assert main(["--config", cfg, "assure", "run", "--fail-on", "high"]) == 0
@@ -537,7 +543,7 @@ def test_collect_survives_a_bad_file(tmp_path, capsys):
     assert ("A.1", "dataset:a") in rules  # the good file still counts
     invalid = [r for r in rules if r[0] == "TASKWIRE.PAIF.INVALID"]
     assert len(invalid) == 2
-    assert code == 1  # a missing tool report fails the gate instead of passing silently
+    assert code == 2  # a missing tool report is no verdict, never a silent pass
 
 
 def _inbox_doc(tool, generated_at, rule, scope_key=None):
@@ -620,7 +626,7 @@ def test_inbox_keeps_latest_per_tool_and_scope_and_flags_stale_and_missing(
         if e["tool"] == "StatGuardian" and e["scope_key"] == "full"
     )
     assert sg["superseded"] == 1 and not sg["stale"]
-    assert code == 1  # the missing tool is high severity
+    assert code == 2  # a tool never reported and a file is unreadable
 
 
 def test_collect_with_nothing_is_a_usage_error(capsys):

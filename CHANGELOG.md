@@ -11,6 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   like the tool list; `--check` reports any tool whose copy differs. The shared files are
   written so ruff and black leave them unchanged at any line length the tools use.
 
+### Changed
+- **Breaking:** graph errors (cycle, missing dependency, unknown task) exit `2`, not `3`, so exit
+  codes match the other gate tools: `0` pass, `1` policy violation, `2` no verdict, `130`
+  interrupted.
+- **Breaking:** `assure` exits `2` and prints `INCOMPLETE` when a tool failed without a usable
+  report or an input was missing or broken. It used to exit `1` or pass. An empty inbox also
+  exits `2`.
+
+### Fixed
+- A `fail_fast` run that stops on a failed task exits `1`, not `130`.
+- `history` reports a broken configuration instead of falling back to the current directory.
+- An unexpected crash or a closed output pipe exits `2`.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

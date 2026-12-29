@@ -32,8 +32,8 @@ pytaskwirecheck validate [--json]
 ```
 
 Loads the configuration, builds the graph, and validates it (cycles, missing
-dependencies). Exits `0` on success, `2` for configuration errors, `3` for graph
-errors.
+dependencies). Exits `0` on success, `2` for configuration or
+graph errors.
 
 ## `graph`
 
@@ -110,8 +110,9 @@ be found, it falls back to the current directory.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | success |
-| `1` | one or more tasks failed |
-| `2` | usage or configuration error |
-| `3` | graph error |
-| `130` | interrupted |
+| `0` | pass: everything ran and nothing reached the threshold |
+| `1` | a task failed, or a finding reached the threshold |
+| `2` | no verdict: usage, configuration or graph error, missing or broken input, or crash |
+| `130` | interrupted (`Ctrl-C`) |
+
+`2` wins over `1`. See [CI Exit Codes & Failure Modes](../README.md#ci-exit-codes--failure-modes).
